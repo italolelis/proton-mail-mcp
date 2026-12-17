@@ -37,6 +37,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer a.Close()
+	if err := a.Startup(context.Background()); err != nil {
+		// Bridge may still be starting; label_thread creates a missing label on demand.
+		log.Warn("could not ensure Triage labels at startup", "error", err)
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,

@@ -18,6 +18,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/config"
 	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
+	"github.com/italolelis/proton-mail-mcp/internal/labels"
 	"github.com/italolelis/proton-mail-mcp/internal/mcpserver"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 )
@@ -57,6 +58,17 @@ func New(cfg config.Config, auditOut io.Writer) (*App, error) {
 	mux.Handle("/mcp", mcpserver.Handler(deps))
 	mux.Handle("GET /healthz", healthz(deps.Access))
 	return &App{Handler: mux, mailbox: mb}, nil
+}
+
+// StartupTimeout bounds the startup work.
+const StartupTimeout = 30 * time.Second
+
+// Startup does the work the Mail server does once when it starts: it ensures the Triage labels
+// exist. An error leaves the server usable; label_thread creates a missing label on demand.
+func (a *App) Startup(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, StartupTimeout)
+	defer cancel()
+	return labels.EnsureTriage(ctx, a.mailbox)
 }
 
 // Close releases the Bridge connection.
