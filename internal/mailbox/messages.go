@@ -32,6 +32,15 @@ type HeaderMatch struct {
 type Criteria struct {
 	// AnyHeader, when not empty, matches messages that satisfy at least one HeaderMatch.
 	AnyHeader []HeaderMatch
+
+	// Subject, From and To, when set, match messages whose header contains the value
+	// (case-insensitive substring). To matches the To or the Cc header.
+	Subject, From, To string
+	// SentSince and SentBefore, when not zero, bound the Date header by calendar day as IMAP
+	// SENTSINCE and SENTBEFORE do: only their dates count.
+	SentSince, SentBefore time.Time
+	// Unseen matches only messages without the \Seen flag.
+	Unseen bool
 }
 
 // MessageMeta is a message's metadata: flags, arrival time and the requested header fields.
