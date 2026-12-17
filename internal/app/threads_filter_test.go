@@ -132,7 +132,7 @@ func TestListThreadsFiltersByTriageLabelAndTheThreadReadsWhole(t *testing.T) {
 	}
 	got := readThread(t, h, out.Threads[0].ThreadID)
 	if len(got.Messages) != 3 {
-		t.Errorf("read_thread of a labelled Thread returned %d messages, want 3", len(got.Messages))
+		t.Errorf("read_thread of a labeled Thread returned %d messages, want 3", len(got.Messages))
 	}
 
 	wantSubjects(t, listThreads(t, h, map[string]any{"label": "Triage: FYI"}))
@@ -159,7 +159,7 @@ func TestCombinedFiltersMustAllHoldForOneMessage(t *testing.T) {
 		{map[string]any{"from": "ann", "unread_only": true, "since": ts(3)}, []string{"Project plan"}},
 		{map[string]any{"from": "bob", "unread_only": true}, nil},
 		{map[string]any{"label": "Triage: Reply", "subject": "plan", "until": ts(2)}, []string{"Project plan"}},
-		// The labelled message is not a reply; the reply is not labelled.
+		// The labeled message is not a reply; the reply is not labeled.
 		{map[string]any{"label": "Triage: Reply", "subject": "Re:"}, nil},
 		// The owner's reply is the only message to Ann, but it is read.
 		{map[string]any{"to": "ann@sender.test", "unread_only": true}, nil},

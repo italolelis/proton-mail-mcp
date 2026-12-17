@@ -46,7 +46,8 @@ func (c *Client) FetchMeta(ctx context.Context, folder string, uids []uint32, he
 	}
 	var out []mailbox.MessageMeta
 	err := c.do(ctx, func(conn *imapclient.Client) error {
-		if err := examine(conn, folder); err != nil {
+		sel, err := conn.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
+		if err != nil {
 			return err
 		}
 		out = out[:0]
@@ -63,7 +64,7 @@ func (c *Client) FetchMeta(ctx context.Context, folder string, uids []uint32, he
 			}
 			for _, m := range msgs {
 				meta := mailbox.MessageMeta{
-					Location:     mailbox.Location{Folder: folder, UID: uint32(m.UID)},
+					Location:     mailbox.Location{Folder: folder, UID: uint32(m.UID), UIDValidity: sel.UIDValidity},
 					InternalDate: m.InternalDate,
 					Header:       m.FindBodySection(section),
 				}

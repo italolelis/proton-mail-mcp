@@ -1,7 +1,7 @@
 // Package sanitize renders untrusted email into bounded plain text for an agent.
 //
-// HTML becomes plain text; a link becomes `[link: host]`, so neither its path and query (which
-// may carry tokens) nor its text reaches the agent; images and scripts are dropped. Bare URLs
+// HTML becomes plain text; a link keeps its visible text followed by `[link: host]`, so its
+// path and query (which may carry tokens) never reach the agent; images and scripts are dropped. Bare URLs
 // in plain text are rewritten the same way. Each rendered body is capped at MaxRunes.
 // Attachments are reported as metadata only. Everything returned is still untrusted data.
 package sanitize
@@ -43,6 +43,9 @@ type Rendered struct {
 	Text        string
 	Truncated   bool
 	Attachments []Attachment
+	// AttachmentsTruncated says the message was cut before its end, so attachments after the
+	// cut are missing from Attachments and the last one's Size may be short.
+	AttachmentsTruncated bool
 }
 
 // Render renders a raw RFC 5322 message. incomplete says raw was cut before its end, so the
@@ -54,7 +57,7 @@ func Render(raw []byte, incomplete bool) Rendered {
 
 	mr, err := mail.CreateReader(bytes.NewReader(raw))
 	if err != nil && !gomessage.IsUnknownCharset(err) && !gomessage.IsUnknownEncoding(err) {
-		return Rendered{Text: "[body could not be parsed]", Truncated: incomplete}
+		return Rendered{Text: "[body could not be parsed]", Truncated: incomplete, AttachmentsTruncated: incomplete}
 	}
 	for {
 		p, err := mr.NextPart()
@@ -96,6 +99,7 @@ func Render(raw []byte, incomplete bool) Rendered {
 	}
 	out.Text, out.Truncated = capRunes(text, MaxRunes)
 	out.Truncated = out.Truncated || incomplete || partCut
+	out.AttachmentsTruncated = incomplete
 	if out.Truncated && !strings.HasSuffix(out.Text, TruncatedMarker) {
 		out.Text += TruncatedMarker
 	}

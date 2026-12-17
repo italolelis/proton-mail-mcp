@@ -42,26 +42,17 @@ func (s *Service) CreateReply(ctx context.Context, t threads.Thread, body string
 	if len(to) == 0 {
 		return Draft{}, ErrNoParent
 	}
-	var cc []*mail.Address
+	env := envelope{
+		from: from, to: to, subject: replySubject(parent.Subject),
+		inReplyTo: parent.MessageID, references: references(parent),
+	}
 	if replyAll {
-		cc = s.otherParticipants(t, to)
+		env.cc = s.otherParticipants(t, to)
 	}
-	if len(to)+len(cc) > MaxRecipients {
-		return Draft{}, invalid("too many recipients")
-	}
-	if err := checkBody(body); err != nil {
+	if err := env.validate(); err != nil {
 		return Draft{}, err
 	}
-
-	marker := s.codec.Mint(Reply)
-	raw, err := buildMIME(marker.MessageID(domainOf(s.identities.Primary)), header{
-		from: from, to: to, cc: cc, subject: replySubject(parent.Subject),
-		inReplyTo: parent.MessageID, references: references(parent),
-	}, body)
-	if err != nil {
-		return Draft{}, invalid("draft could not be encoded")
-	}
-	return s.save(ctx, raw, marker, from.Address)
+	return s.create(ctx, Reply, env, body)
 }
 
 // lastIncoming is the newest message of t that the owner did not write and that can be answered.

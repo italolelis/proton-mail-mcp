@@ -40,6 +40,8 @@ type threadMessage struct {
 	Body          string          `json:"body"`
 	BodyTruncated bool            `json:"body_truncated"`
 	Attachments   []attachmentOut `json:"attachments"`
+	// AttachmentsTruncated is a pointer so a missing field fails the tests that read it.
+	AttachmentsTruncated *bool `json:"attachments_truncated"`
 }
 
 type readThreadOut struct {
@@ -144,7 +146,7 @@ func TestListedThreadCanBeReadInAnotherSession(t *testing.T) {
 	}
 }
 
-// seedExchange stores a three-message exchange: a received original (also labelled and copied
+// seedExchange stores a three-message exchange: a received original (also labeled and copied
 // to a folder, as Bridge shows one message in several mailboxes), the owner's reply in Sent,
 // and a received answer. It also stores an unrelated message. It returns the UID of the
 // unread answer in INBOX.
@@ -266,22 +268,25 @@ func readOnly(t *testing.T, h *testkit.Harness, m msg) threadMessage {
 	return got.Messages[0]
 }
 
-func TestHTMLBodyBecomesPlainTextWithLinkDomainsOnly(t *testing.T) {
+func TestHTMLBodyBecomesPlainTextWithLinkTextAndDomainOnly(t *testing.T) {
 	h := testkit.Start(t)
 	m := readOnly(t, h, msg{
 		id: "<html-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Reset",
 		date: rfcDate(1), contentType: "text/html; charset=utf-8",
 		body: `<html><head><title>T</title><style>p{color:red}</style></head><body>` +
 			`<p>Hi &amp; welcome</p><p>Click <a href="https://Evil.example.com/reset?token=SECRET123">here to reset</a> now.</p>` +
+			`<p>Or open <a href="https://evil.example.com/x">https://evil.example.com/raw?token=TEXT456</a>.</p>` +
 			`<img src="https://tracker.example.net/pixel.gif" alt="ALT-TEXT"><script>alert("SCRIPT")</script><div>Bye</div></body></html>`,
 	})
 
-	for _, want := range []string{"Hi & welcome", "[link: evil.example.com]", "Bye"} {
+	for _, want := range []string{
+		"Hi & welcome", "Click here to reset [link: evil.example.com] now.", "Or open [link: evil.example.com]", "Bye",
+	} {
 		if !strings.Contains(m.Body, want) {
 			t.Errorf("body %q does not contain %q", m.Body, want)
 		}
 	}
-	for _, leak := range []string{"SECRET123", "/reset", "here to reset", "tracker.example.net", "ALT-TEXT", "SCRIPT", "color:red", "<p>"} {
+	for _, leak := range []string{"SECRET123", "TEXT456", "/reset", "/raw", "tracker.example.net", "ALT-TEXT", "SCRIPT", "color:red", "<p>"} {
 		if strings.Contains(m.Body, leak) {
 			t.Errorf("body %q leaks %q", m.Body, leak)
 		}
@@ -351,6 +356,9 @@ func TestAttachmentsAreMetadataAndInlineImagesAreOmitted(t *testing.T) {
 	if len(m.Attachments) != 1 {
 		t.Fatalf("attachments = %+v, want only the PDF", m.Attachments)
 	}
+	if m.AttachmentsTruncated == nil || *m.AttachmentsTruncated {
+		t.Errorf("attachments_truncated = %v, want false for a message read whole", m.AttachmentsTruncated)
+	}
 	a := m.Attachments[0]
 	if a.Filename != "report.pdf" || a.ContentType != "application/pdf" || a.Size != len("ATTACHMENT-CONTENT-CANARY") {
 		t.Errorf("attachment = %+v", a)
@@ -358,6 +366,44 @@ func TestAttachmentsAreMetadataAndInlineImagesAreOmitted(t *testing.T) {
 	for _, leak := range []string{"ATTACHMENT-CONTENT-CANARY", "QVRUQUNITUVOVC1DT05URU5ULUNBTkFSWQ", "INLINE-IMAGE-BYTES", "SU5MSU5F"} {
 		if strings.Contains(m.Body, leak) {
 			t.Errorf("body leaks %q", leak)
+		}
+	}
+}
+
+func TestAttachmentsPastTheReadCapAreSignalled(t *testing.T) {
+	h := testkit.Start(t)
+	big := strings.Repeat(strings.Repeat("A", 76)+"\n", 6<<20/77)
+	body := strings.Join([]string{
+		"--outer",
+		"Content-Type: text/plain; charset=utf-8",
+		"",
+		"Two files attached.",
+		"--outer",
+		`Content-Type: application/octet-stream; name="big.bin"`,
+		`Content-Disposition: attachment; filename="big.bin"`,
+		"Content-Transfer-Encoding: base64",
+		"",
+		big,
+		"--outer",
+		`Content-Type: application/pdf; name="late.pdf"`,
+		`Content-Disposition: attachment; filename="late.pdf"`,
+		"Content-Transfer-Encoding: base64",
+		"",
+		"QVRUQUNITUVOVC1DT05URU5ULUNBTkFSWQ==",
+		"--outer--",
+		"",
+	}, "\n")
+	m := readOnly(t, h, msg{
+		id: "<att-big@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Files",
+		date: rfcDate(1), contentType: `multipart/mixed; boundary=outer`, body: body,
+	})
+
+	if m.AttachmentsTruncated == nil || !*m.AttachmentsTruncated {
+		t.Errorf("attachments_truncated = %v, want true when the message is larger than the read cap", m.AttachmentsTruncated)
+	}
+	for _, a := range m.Attachments {
+		if a.Filename == "late.pdf" {
+			t.Errorf("attachment %q past the read cap was listed; the test needs it out of reach", a.Filename)
 		}
 	}
 }
@@ -455,8 +501,8 @@ func TestThreadAuditRecordsCarryTheThreadIDButNoMailContent(t *testing.T) {
 	if recs[0]["tool"] != "list_threads" || recs[0]["outcome"] != "ok" {
 		t.Errorf("list record = %v", recs[0])
 	}
-	if recs[1]["tool"] != "read_thread" || recs[1]["outcome"] != "ok" || recs[1]["thread_id"] != id {
-		t.Errorf("read record = %v, want ok with thread_id %s", recs[1], id)
+	if ref, _ := recs[1]["thread_id"].(string); recs[1]["tool"] != "read_thread" || recs[1]["outcome"] != "ok" || ref == "" || ref == id {
+		t.Errorf("read record = %v, want ok with a thread_id reference other than the raw ID", recs[1])
 	}
 	log := h.AuditLog()
 	for _, leak := range []string{

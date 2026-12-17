@@ -53,6 +53,18 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.Limits != config.DefaultLimits() || cfg.Limits.DraftWritesPerHour != 10 || cfg.Limits.LabelApplicationsPerHour != 100 {
 		t.Errorf("Limits = %+v, want 10 drafts and 100 labels per hour", cfg.Limits)
 	}
+	if cfg.DraftReplacement {
+		t.Error("draft replacement is on by default; it must wait for the operator to verify the Bridge round trip")
+	}
+}
+
+func TestLoadReadsTheDraftReplacementSetting(t *testing.T) {
+	for v, want := range map[string]bool{"enabled": true, "disabled": false, "": false} {
+		cfg, err := config.Load(env(map[string]string{"MAIL_MCP_DRAFT_REPLACEMENT": v}))
+		if err != nil || cfg.DraftReplacement != want {
+			t.Errorf("MAIL_MCP_DRAFT_REPLACEMENT=%q: DraftReplacement = %v, %v; want %v", v, cfg.DraftReplacement, err, want)
+		}
+	}
 }
 
 func TestLoadNormalisesAddressesWithPrimaryFirst(t *testing.T) {
@@ -112,23 +124,24 @@ func TestLoadAcceptsOverrides(t *testing.T) {
 
 func TestLoadRejectsUnsafeOrIncompleteConfiguration(t *testing.T) {
 	cases := map[string]map[string]string{
-		"missing token":            {"MAIL_MCP_TOKEN": ""},
-		"short token":              {"MAIL_MCP_TOKEN": "short"},
-		"missing bridge username":  {"MAIL_MCP_BRIDGE_USERNAME": ""},
-		"missing bridge password":  {"MAIL_MCP_BRIDGE_PASSWORD": ""},
-		"remote bridge host":       {"MAIL_MCP_BRIDGE_ADDR": "10.0.0.5:1143"},
-		"bridge by hostname":       {"MAIL_MCP_BRIDGE_ADDR": "bridge.internal:1143"},
-		"bridge without port":      {"MAIL_MCP_BRIDGE_ADDR": "127.0.0.1"},
-		"missing primary address":  {"MAIL_MCP_PRIMARY_ADDRESS": ""},
-		"malformed primary":        {"MAIL_MCP_PRIMARY_ADDRESS": "not-an-address"},
-		"malformed allowed":        {"MAIL_MCP_ALLOWED_ADDRESSES": "owner@example.test, nope"},
-		"display name in address":  {"MAIL_MCP_PRIMARY_ADDRESS": "Owner <owner@example.test>"},
-		"zero draft limit":         {"MAIL_MCP_DRAFT_WRITES_PER_HOUR": "0"},
-		"non-numeric label limit":  {"MAIL_MCP_LABEL_APPLICATIONS_PER_HOUR": "lots"},
-		"bad timeout":              {"MAIL_MCP_BRIDGE_TIMEOUT": "soon"},
-		"unreadable password file": {"MAIL_MCP_BRIDGE_PASSWORD": "", "MAIL_MCP_BRIDGE_PASSWORD_FILE": "/nonexistent/pass"},
-		"missing draft secret":     {"MAIL_MCP_DRAFT_SECRET": ""},
-		"short draft secret":       {"MAIL_MCP_DRAFT_SECRET": "draft-secret-canary"},
+		"missing token":           {"MAIL_MCP_TOKEN": ""},
+		"short token":             {"MAIL_MCP_TOKEN": "short"},
+		"missing bridge username": {"MAIL_MCP_BRIDGE_USERNAME": ""},
+		"missing Bridge IMAP credentials password": {"MAIL_MCP_BRIDGE_PASSWORD": ""},
+		"remote bridge host":                       {"MAIL_MCP_BRIDGE_ADDR": "10.0.0.5:1143"},
+		"bridge by hostname":                       {"MAIL_MCP_BRIDGE_ADDR": "bridge.internal:1143"},
+		"bridge without port":                      {"MAIL_MCP_BRIDGE_ADDR": "127.0.0.1"},
+		"missing primary address":                  {"MAIL_MCP_PRIMARY_ADDRESS": ""},
+		"malformed primary":                        {"MAIL_MCP_PRIMARY_ADDRESS": "not-an-address"},
+		"malformed allowed":                        {"MAIL_MCP_ALLOWED_ADDRESSES": "owner@example.test, nope"},
+		"display name in address":                  {"MAIL_MCP_PRIMARY_ADDRESS": "Owner <owner@example.test>"},
+		"zero draft limit":                         {"MAIL_MCP_DRAFT_WRITES_PER_HOUR": "0"},
+		"non-numeric label limit":                  {"MAIL_MCP_LABEL_APPLICATIONS_PER_HOUR": "lots"},
+		"bad timeout":                              {"MAIL_MCP_BRIDGE_TIMEOUT": "soon"},
+		"unreadable password file":                 {"MAIL_MCP_BRIDGE_PASSWORD": "", "MAIL_MCP_BRIDGE_PASSWORD_FILE": "/nonexistent/pass"},
+		"missing draft secret":                     {"MAIL_MCP_DRAFT_SECRET": ""},
+		"short draft secret":                       {"MAIL_MCP_DRAFT_SECRET": "draft-secret-canary"},
+		"unknown draft replacement setting":        {"MAIL_MCP_DRAFT_REPLACEMENT": "yes"},
 	}
 	for name, overrides := range cases {
 		t.Run(name, func(t *testing.T) {

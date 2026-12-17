@@ -35,7 +35,7 @@ type listThreadsIn struct {
 	To         string `json:"to,omitempty" jsonschema:"only Threads with a message whose To or Cc address or name contains this text"`
 	Since      string `json:"since,omitempty" jsonschema:"only Threads with a message dated at or after this time: RFC 3339, or YYYY-MM-DD for midnight UTC"`
 	Until      string `json:"until,omitempty" jsonschema:"only Threads with a message dated before this time (exclusive): RFC 3339, or YYYY-MM-DD for midnight UTC"`
-	Label      string `json:"label,omitempty" jsonschema:"only Threads with a message carrying this Triage label: Triage: Reply, Triage: Waiting, Triage: FYI or Triage: Seen"`
+	Label      string `json:"label,omitempty"`
 	UnreadOnly bool   `json:"unread_only,omitempty" jsonschema:"only Threads with an unread message matching the other filters"`
 }
 
@@ -74,9 +74,11 @@ type threadMessageOut struct {
 	Subject       string                `json:"subject"`
 	Date          time.Time             `json:"date"`
 	Unread        bool                  `json:"unread"`
-	Body          string                `json:"body" jsonschema:"plain-text body; links shown as [link: domain]"`
+	Body          string                `json:"body" jsonschema:"plain-text body; a link shows as its text and [link: domain]"`
 	BodyTruncated bool                  `json:"body_truncated"`
 	Attachments   []threadAttachmentOut `json:"attachments" jsonschema:"attachment metadata; content is never returned"`
+	// AttachmentsTruncated is set when the message was too large to read whole.
+	AttachmentsTruncated bool `json:"attachments_truncated" jsonschema:"true: the message was larger than the server reads, so attachments past that point are not listed and the last size may be short"`
 }
 
 type readThreadOut struct {
@@ -87,15 +89,18 @@ type readThreadOut struct {
 }
 
 func registerThreads(ts *toolset) {
-	svc := threads.New(ts.deps.Mailbox, ts.deps.Config.AllowedAddresses)
+	svc := ts.threads
 
 	addTool(ts, &mcp.Tool{
 		Name: "list_threads",
-		Description: "List the most recently active Threads (conversations across received and Sent mail), " +
+		Description: "List the most recently active Threads (an original message and every reply to it, across received and Sent mail), " +
 			"metadata only. Optional filters narrow the list: a Thread is listed when one of its messages " +
 			"satisfies every filter given. limit counts distinct matching Threads. Pass a returned " +
 			"thread_id to read_thread for every message. Listing never marks mail as read.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		InputSchema: inputSchema[listThreadsIn](map[string]string{
+			"label": "only Threads with a message carrying this Triage label: " + triageLabelNames(),
+		}),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listThreadsIn) (*mcp.CallToolResult, listThreadsOut, error) {
 		limit := in.Limit
 		if limit == 0 {
@@ -110,7 +115,7 @@ func registerThreads(ts *toolset) {
 		}
 		list, err := svc.Search(ctx, filter, limit)
 		if err != nil {
-			return nil, listThreadsOut{}, threadBackendError(ctx, err)
+			return nil, listThreadsOut{}, mailboxError(ctx, err)
 		}
 		out := listThreadsOut{Threads: []threadSummaryOut{}, Note: threadUntrustedNote}
 		for _, t := range list {
@@ -128,19 +133,15 @@ func registerThreads(ts *toolset) {
 
 	addTool(ts, &mcp.Tool{
 		Name: "read_thread",
-		Description: "Read every message of a Thread, oldest first, as plain text. HTML is converted, links " +
-			"show only their domain, inline images are omitted, each body is capped at about 20,000 " +
-			"characters and attachments are listed as metadata. Unread messages stay unread.",
+		Description: "Read every message of a Thread, oldest first, as plain text. HTML is converted, links keep " +
+			"their text and show only their domain, inline images are omitted, each body is capped at about 20,000 " +
+			"characters and attachments are listed as metadata; attachments_truncated marks a message too large to list " +
+			"them all. Unread messages stay unread.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
 		t, err := svc.Find(ctx, in.ThreadID)
-		switch {
-		case errors.Is(err, threads.ErrInvalidID):
-			return nil, readThreadOut{}, toolError(ctx, audit.InvalidInput, "invalid thread_id")
-		case errors.Is(err, threads.ErrNotFound):
-			return nil, readThreadOut{}, toolError(ctx, audit.NotFound, "thread not found")
-		case err != nil:
-			return nil, readThreadOut{}, threadBackendError(ctx, err)
+		if err != nil {
+			return nil, readThreadOut{}, mailboxError(ctx, err)
 		}
 		audit.SetThreadID(ctx, t.ID)
 
@@ -148,7 +149,7 @@ func registerThreads(ts *toolset) {
 		for _, m := range t.Messages {
 			body, err := renderBody(ctx, ts.deps.Mailbox, m)
 			if err != nil {
-				return nil, readThreadOut{}, threadBackendError(ctx, err)
+				return nil, readThreadOut{}, mailboxError(ctx, err)
 			}
 			out.Messages = append(out.Messages, toMessageOut(m, body))
 		}
@@ -173,17 +174,18 @@ func renderBody(ctx context.Context, r mailbox.MessageReader, m threads.Message)
 
 func toMessageOut(m threads.Message, body sanitize.Rendered) threadMessageOut {
 	o := threadMessageOut{
-		MessageID:     untrustedLine(m.MessageID),
-		Direction:     "received",
-		ReplyTo:       addressList(m.ReplyTo),
-		To:            addressList(m.To),
-		Cc:            addressList(m.Cc),
-		Subject:       untrustedLine(m.Subject),
-		Date:          m.Date.UTC(),
-		Unread:        m.Unread,
-		Body:          body.Text,
-		BodyTruncated: body.Truncated,
-		Attachments:   []threadAttachmentOut{},
+		MessageID:            untrustedLine(m.MessageID),
+		Direction:            "received",
+		ReplyTo:              addressList(m.ReplyTo),
+		To:                   addressList(m.To),
+		Cc:                   addressList(m.Cc),
+		Subject:              untrustedLine(m.Subject),
+		Date:                 m.Date.UTC(),
+		Unread:               m.Unread,
+		Body:                 body.Text,
+		BodyTruncated:        body.Truncated,
+		AttachmentsTruncated: body.AttachmentsTruncated,
+		Attachments:          []threadAttachmentOut{},
 	}
 	if m.Sent {
 		o.Direction = "sent"
@@ -235,12 +237,4 @@ func untrustedLine(s string) string {
 		s = string(r[:998])
 	}
 	return s
-}
-
-// threadBackendError ends a call that failed in the mailbox, without exposing the error text.
-func threadBackendError(ctx context.Context, err error) error {
-	if errors.Is(err, mailbox.ErrUnavailable) || errors.Is(err, mailbox.ErrAuth) {
-		return toolError(ctx, audit.BackendUnavailable, "mailbox unavailable; check mailbox_status")
-	}
-	return toolError(ctx, audit.BackendError, "mailbox operation failed")
 }

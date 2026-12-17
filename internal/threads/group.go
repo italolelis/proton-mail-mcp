@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Thread is a conversation: every message linked through Message-ID, In-Reply-To and
+// Thread is an original message and every reply to it: every message linked through Message-ID, In-Reply-To and
 // References, across received and Sent mail, with folder copies merged.
 type Thread struct {
 	// ID is the opaque Thread ID agents pass back.

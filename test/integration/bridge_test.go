@@ -14,6 +14,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 
 	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/testkit"
 )
 
 const sender = "mail-mcp-it-sender@example.test"
@@ -188,8 +189,8 @@ func TestBridgeNewDraftOwnershipAfterRestartAndReplacement(t *testing.T) {
 	}
 	hdr := header(t, stored[0])
 	mid, _ := hdr.MessageID()
-	t.Logf("observed: Message-Id kept marker=%v flags=%v", strings.HasPrefix(mid, d.DraftID+"@"), stored[0].Flags)
-	if !strings.HasPrefix(mid, d.DraftID+"@") || !hasFlag(stored[0], imap.FlagDraft) {
+	t.Logf("observed: Message-Id kept marker=%v flags=%v", strings.HasPrefix(mid, d.DraftID+"."), stored[0].Flags)
+	if !strings.HasPrefix(mid, d.DraftID+".") || !hasFlag(stored[0], imap.FlagDraft) {
 		t.Errorf("stored draft Message-Id %q flags %v", mid, stored[0].Flags)
 	}
 	if len(fetchByMessageID(t, c, "Sent", d.DraftID)) != 0 {
@@ -222,6 +223,71 @@ func TestBridgeNewDraftOwnershipAfterRestartAndReplacement(t *testing.T) {
 	if len(trashed) != 2 {
 		t.Errorf("%d versions in Trash, want the two older ones", len(trashed))
 	}
+
+	// The content stamp must survive Bridge, or a repeat after a failed cleanup would always
+	// report a conflict. A byte-identical copy of the current version stands in for the version
+	// a failed cleanup leaves behind; the next update must accept both and trash both.
+	appendDraft(t, c, string(current[0].FindBodySection(&imap.FetchItemBodySection{Peek: true})))
+	if n := len(fetchByMessageID(t, c, "Drafts", d.DraftID)); n != 2 {
+		t.Logf("observed: Bridge kept %d Drafts items for a duplicate append; stamp round trip not checked", n)
+		return
+	}
+	var u draft
+	res := restarted.Call(t, cs, "update_draft", map[string]any{"draft_id": d.DraftID, "body": "Version four."})
+	t.Logf("observed: update over two unedited versions error=%v %s", res.IsError, testkit.Text(res))
+	if res.IsError {
+		t.Fatalf("update over two unedited versions failed; content stamps do not survive Bridge: %s", testkit.Text(res))
+	}
+	testkit.Structured(t, res, &u)
+	if n := len(fetchByMessageID(t, c, "Drafts", d.DraftID)); n != 1 {
+		t.Errorf("%d Drafts items after the update, want 1", n)
+	}
+}
+
+// TestBridgeUpdateDraftLeavesOtherDraftsUntouched appends two drafts the server did not create
+// straight to Drafts, as the owner's mail client would: one with an ordinary Message-ID and one
+// that copies the marker's shape and domain without the server's secret. update_draft must
+// reject both and leave them in Drafts, unchanged and out of Trash.
+func TestBridgeUpdateDraftLeavesOtherDraftsUntouched(t *testing.T) {
+	cfg := liveConfig(t)
+	id := stamp()
+	c := raw(t, cfg)
+	domain := cfg.PrimaryAddress[strings.LastIndexByte(cfg.PrimaryAddress, '@')+1:]
+	owned := "mail-mcp-it-owner-" + id
+	copied := "mcp1.n." + strings.Repeat("a", 26-len(id)) + id + "." + strings.Repeat("b", 26)
+	for _, mid := range []string{owned + "@example.test", copied + "@" + domain} {
+		appendDraft(t, c, message([]string{
+			"Message-ID: <" + mid + ">", "From: " + cfg.PrimaryAddress, "To: " + cfg.PrimaryAddress,
+			"Subject: mail-mcp it owner draft " + id,
+		}, "text/plain", "Owner's own draft "+id+"."))
+	}
+	t.Cleanup(func() { trashAll(t, c, "Drafts", id) })
+	eventually(t, "both drafts to be in Drafts", func() bool {
+		return len(fetchByMessageID(t, c, "Drafts", owned)) == 1 && len(fetchByMessageID(t, c, "Drafts", copied)) == 1
+	})
+
+	h := server(t, cfg)
+	cs := h.Connect(t)
+	for _, draftID := range []string{owned, copied} {
+		res := h.Call(t, cs, "update_draft", map[string]any{"draft_id": draftID, "body": "Agent rewrite."})
+		t.Logf("observed: update_draft of a draft the server did not create: error=%v %q", res.IsError, testkit.Text(res))
+		if !res.IsError || !strings.Contains(testkit.Text(res), "not a draft this server created") {
+			t.Errorf("update_draft accepted a draft the server did not create: %s", testkit.Text(res))
+		}
+	}
+	for _, mid := range []string{owned, copied} {
+		stored := fetchByMessageID(t, c, "Drafts", mid)
+		if len(stored) != 1 {
+			t.Errorf("%d Drafts items carry %q, want the one untouched draft", len(stored), mid)
+			continue
+		}
+		if _, b := bodyText(t, stored[0]); !strings.Contains(b, "Owner's own draft "+id) {
+			t.Errorf("draft body changed to %q", b)
+		}
+		if n := len(fetchByMessageID(t, c, "Trash", mid)); n != 0 {
+			t.Errorf("%d copies of an owner draft in Trash, want none", n)
+		}
+	}
 }
 
 // TestBridgeReplyDraftRoundTripAfterRestart seeds a disposable incoming message, saves a Reply
@@ -230,7 +296,7 @@ func TestBridgeNewDraftOwnershipAfterRestartAndReplacement(t *testing.T) {
 //
 // Web placement is observed by hand, as docs/setup.md describes: with
 // MAIL_MCP_IT_KEEP_REPLY_DRAFT=1 the draft and its Thread stay in place; open the draft in
-// Proton Mail, note whether it opens inside the conversation or on its own, then delete both.
+// Proton Mail, note whether it opens inside the Thread or on its own, then delete both.
 func TestBridgeReplyDraftRoundTripAfterRestart(t *testing.T) {
 	cfg := liveConfig(t)
 	id := stamp()

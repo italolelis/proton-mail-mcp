@@ -26,7 +26,7 @@ func restarted(t *testing.T, h *testkit.Harness, secret string) *drafts.Service 
 	})
 	t.Cleanup(func() { _ = c.Close() })
 	return drafts.NewService(c, drafts.NewCodec(secret),
-		drafts.NewBudget(quota.New(time.Now), h.Config.Bridge.Username, 10),
+		quota.NewBudget(quota.New(time.Now), quota.DraftWrites, h.Config.Bridge.Username, 10),
 		drafts.Identities{Primary: testkit.PrimaryAddress, Allowed: h.Config.AllowedAddresses})
 }
 

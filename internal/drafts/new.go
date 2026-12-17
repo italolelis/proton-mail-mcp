@@ -45,65 +45,17 @@ type NewDraft struct {
 
 // CreateNew validates req, takes one unit of the draft write budget, appends the New draft to
 // Drafts and returns it as read back from Drafts. Bridge may rewrite the sender; a read-back
-// that does not match the request returns ErrNotVerified.
+// that does not match the request returns an *UnverifiedError naming the saved draft.
 func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 	from, err := s.sender(req.From)
 	if err != nil {
 		return Draft{}, err
 	}
-	to, err := addressList("to", req.To, 1)
+	env, err := newEnvelope(from, req.To, req.Cc, req.Bcc, req.Subject)
 	if err != nil {
 		return Draft{}, err
 	}
-	cc, err := addressList("cc", req.Cc, 0)
-	if err != nil {
-		return Draft{}, err
-	}
-	bcc, err := addressList("bcc", req.Bcc, 0)
-	if err != nil {
-		return Draft{}, err
-	}
-	if len(to)+len(cc)+len(bcc) > MaxRecipients {
-		return Draft{}, invalid("too many recipients")
-	}
-	if err := checkSubject(req.Subject); err != nil {
-		return Draft{}, err
-	}
-	if err := checkBody(req.Body); err != nil {
-		return Draft{}, err
-	}
-
-	marker := s.codec.Mint(New)
-	raw, err := buildMIME(marker.MessageID(domainOf(s.identities.Primary)), header{
-		from: from, to: to, cc: cc, bcc: bcc, subject: req.Subject,
-	}, req.Body)
-	if err != nil {
-		return Draft{}, invalid("draft could not be encoded")
-	}
-	return s.save(ctx, raw, marker, from.Address)
-}
-
-// save takes one unit of the draft write budget, appends raw to Drafts and returns the draft as
-// read back. A read-back that is not the unsent draft of marker's kind from sender returns
-// ErrNotVerified.
-func (s *Service) save(ctx context.Context, raw []byte, marker Marker, sender string) (Draft, error) {
-	if !s.budget.Take() {
-		return Draft{}, ErrLimit
-	}
-	if err := s.store.AppendDraft(ctx, raw); err != nil {
-		return Draft{}, err
-	}
-	d, err := s.Resolve(ctx, marker.ID)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrAmbiguous) {
-			return Draft{}, ErrNotVerified
-		}
-		return Draft{}, err
-	}
-	if d.Kind != marker.Kind || !d.Unsent || d.From != sender {
-		return Draft{}, ErrNotVerified
-	}
-	return d, nil
+	return s.create(ctx, New, env, req.Body)
 }
 
 // sender resolves the requested sender against the trusted identities.
@@ -175,17 +127,8 @@ func domainOf(addr string) string {
 	return "mail-mcp.invalid"
 }
 
-// header is what a Server draft's header holds besides its Message-ID.
-type header struct {
-	from        *mail.Address
-	to, cc, bcc []*mail.Address
-	subject     string
-	inReplyTo   string
-	references  []string
-}
-
 // buildMIME encodes a single-part text/plain UTF-8 draft with CRLF line endings.
-func buildMIME(messageID string, hd header, body string) ([]byte, error) {
+func buildMIME(messageID string, hd envelope, body string) ([]byte, error) {
 	var h mail.Header
 	h.SetDate(time.Now())
 	h.SetAddressList("From", []*mail.Address{hd.from})

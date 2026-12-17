@@ -8,7 +8,7 @@ import (
 
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/drafts"
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/quota"
 )
 
 type createDraftIn struct {
@@ -37,7 +37,7 @@ func draftService(d Deps) *drafts.Service {
 	return drafts.NewService(
 		d.Mailbox,
 		drafts.NewCodec(d.Config.DraftSecret),
-		drafts.NewBudget(d.Quota, d.Config.Bridge.Username, d.Config.Limits.DraftWritesPerHour),
+		quota.NewBudget(d.Quota, quota.DraftWrites, d.Config.Bridge.Username, d.Config.Limits.DraftWritesPerHour),
 		drafts.Identities{Primary: d.Config.PrimaryAddress, Allowed: d.Config.AllowedAddresses},
 	)
 }
@@ -70,7 +70,11 @@ func toDraftOut(d drafts.Draft) draftOut {
 // draftError maps a drafts error to an audit outcome and fixed agent-facing text.
 func draftError(ctx context.Context, err error) error {
 	var in *drafts.InputError
+	var unverified *drafts.UnverifiedError
 	switch {
+	case errors.As(err, &unverified):
+		return toolError(ctx, audit.BackendError, drafts.ErrNotVerified.Error()+"; it may differ from the request. "+
+			"draft_id: "+unverified.ID+"; check it in Drafts, then revise it with update_draft or leave it for the owner")
 	case errors.As(err, &in):
 		return toolError(ctx, audit.InvalidInput, in.Error())
 	case errors.Is(err, drafts.ErrSenderNotAllowed):
@@ -85,6 +89,9 @@ func draftError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.Forbidden, "draft_id is not a draft this server created")
 	case errors.Is(err, drafts.ErrNotFound):
 		return toolError(ctx, audit.NotFound, drafts.ErrNotFound.Error())
+	case errors.Is(err, drafts.ErrConflict):
+		return toolError(ctx, audit.Conflict, drafts.ErrConflict.Error()+
+			"; ask the owner to keep one version in Drafts and move the others to Trash, then retry")
 	case errors.Is(err, drafts.ErrAmbiguous):
 		return toolError(ctx, audit.BackendError, drafts.ErrAmbiguous.Error())
 	case errors.Is(err, drafts.ErrReplacementRejected):
@@ -95,9 +102,7 @@ func draftError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.BackendError, drafts.ErrCleanup.Error()+"; repeat update_draft with the same draft_id to finish")
 	case errors.Is(err, drafts.ErrNotVerified):
 		return toolError(ctx, audit.BackendError, drafts.ErrNotVerified.Error()+"; check Drafts before retrying")
-	case errors.Is(err, mailbox.ErrUnavailable), errors.Is(err, mailbox.ErrAuth):
-		return toolError(ctx, audit.BackendUnavailable, "mailbox is not usable now; call mailbox_status")
 	default:
-		return toolError(ctx, audit.BackendError, "mailbox rejected the draft write")
+		return mailboxError(ctx, err)
 	}
 }

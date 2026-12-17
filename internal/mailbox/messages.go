@@ -18,6 +18,8 @@ var ErrMessageGone = errors.New("message no longer in the mailbox")
 type Location struct {
 	Folder string
 	UID    uint32
+	// UIDValidity is the folder's UIDVALIDITY when UID was read; zero when unknown.
+	UIDValidity uint32
 }
 
 // HeaderMatch matches messages whose header Key contains Value (case-insensitive substring,

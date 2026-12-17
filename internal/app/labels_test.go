@@ -1,6 +1,8 @@
 package app_test
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -88,7 +90,7 @@ func TestLabelThreadLabelsEveryMessageAndKeepsFoldersAndLabels(t *testing.T) {
 	got := labelThread(t, h, h.Connect(t), id, "Triage: Waiting")
 
 	if got.ThreadID != id || got.Label != "Triage: Waiting" || got.Messages != 3 || got.NewlyLabeled != 3 || got.AlreadyLabeled != 0 {
-		t.Errorf("result = %+v, want 3 messages newly labelled", got)
+		t.Errorf("result = %+v, want 3 messages newly labeled", got)
 	}
 	want := []string{"<answer-3@sender.test>", "<plan-1@sender.test>", "<reply-2@example.test>"}
 	if ids := messageIDs(t, h, "Labels/Triage: Waiting"); !slices.Equal(ids, want) {
@@ -120,10 +122,10 @@ func TestLabelThreadIsIdempotent(t *testing.T) {
 	again := labelThread(t, h, h.Connect(t), id, "Triage: Reply")
 
 	if first.NewlyLabeled != 2 || first.AlreadyLabeled != 1 {
-		t.Errorf("first call = %+v, want 2 newly labelled and the seeded 1 already labelled", first)
+		t.Errorf("first call = %+v, want 2 newly labeled and the seeded 1 already labeled", first)
 	}
 	if again.NewlyLabeled != 0 || again.AlreadyLabeled != 3 {
-		t.Errorf("repeated call = %+v, want nothing newly labelled", again)
+		t.Errorf("repeated call = %+v, want nothing newly labeled", again)
 	}
 	want := []string{"<answer-3@sender.test>", "<plan-1@sender.test>", "<reply-2@example.test>"}
 	if ids := messageIDs(t, h, "Labels/Triage: Reply"); !slices.Equal(ids, want) {
@@ -150,14 +152,14 @@ func TestLabelThreadReportsPartialProgressAndRetryFinishes(t *testing.T) {
 		t.Fatalf("Labels/Triage: FYI holds %d messages after a partial call, want 1", got)
 	}
 	recs := toolCalls(t, h)
-	if last := recs[len(recs)-1]; last["tool"] != "label_thread" || last["outcome"] != "partial" || last["thread_id"] != id {
+	if last := recs[len(recs)-1]; last["tool"] != "label_thread" || last["outcome"] != "partial" || last["thread_id"] == nil {
 		t.Errorf("partial call audited as %v, want outcome partial with the thread_id", last)
 	}
 
 	h.IMAP.ClearCopyFailures()
 	got := labelThread(t, h, cs, id, "Triage: FYI")
 	if got.NewlyLabeled != 2 || got.AlreadyLabeled != 1 {
-		t.Errorf("retry = %+v, want the 2 missing messages labelled", got)
+		t.Errorf("retry = %+v, want the 2 missing messages labeled", got)
 	}
 	want := []string{"<answer-3@sender.test>", "<plan-1@sender.test>", "<reply-2@example.test>"}
 	if ids := messageIDs(t, h, "Labels/Triage: FYI"); !slices.Equal(ids, want) {
@@ -256,7 +258,7 @@ func TestStartupEnsuresTriageLabelsAndARestartPreservesThem(t *testing.T) {
 		t.Fatalf("triage_labels after startup = %v, want %v", st.TriageLabels, mailboxTriageLabels)
 	}
 
-	// Mail the owner already filed and labelled, one message carrying a Triage label.
+	// Mail the owner already filed and labeled, one message carrying a Triage label.
 	h.IMAP.CreateMailbox("Labels/Personal")
 	h.IMAP.CreateMailbox("Folders/Work")
 	original := msg{id: "<p-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress,
@@ -305,7 +307,7 @@ func TestLabelThreadCreatesALabelThatStartupCouldNotEnsure(t *testing.T) {
 	got := labelThread(t, h, h.Connect(t), id, "Triage: Seen")
 
 	if got.NewlyLabeled != 3 {
-		t.Errorf("result = %+v, want 3 messages newly labelled", got)
+		t.Errorf("result = %+v, want 3 messages newly labeled", got)
 	}
 	if st := status(t, h); !slices.Contains(st.TriageLabels, "Triage: Seen") {
 		t.Errorf("triage_labels = %v, want Triage: Seen created", st.TriageLabels)
@@ -351,7 +353,34 @@ func TestLabelThreadAuditRecordsAreRedacted(t *testing.T) {
 			t.Errorf("audit log contains %q", secret)
 		}
 	}
-	if !strings.Contains(log, id) {
-		t.Error("audit log does not record the opaque thread_id of the labelled Thread")
+	if strings.Contains(log, id) {
+		t.Error("audit log records the raw thread_id instead of its keyed reference")
+	}
+	for _, r := range toolCalls(t, h) {
+		if r["tool"] == "label_thread" && r["outcome"] == "ok" && r["thread_id"] == nil {
+			t.Errorf("label_thread record %v has no thread_id reference", r)
+		}
+	}
+}
+
+func TestLabelToolSchemasNameEveryTriageLabel(t *testing.T) {
+	h := testkit.Start(t)
+	res, err := h.Connect(t).ListTools(context.Background(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "label_thread" && tool.Name != "list_threads" {
+			continue
+		}
+		schema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []string{"Triage: Reply", "Triage: Waiting", "Triage: FYI", "Triage: Seen"} {
+			if !strings.Contains(string(schema), l) {
+				t.Errorf("%s input schema does not name %q: %s", tool.Name, l, schema)
+			}
+		}
 	}
 }

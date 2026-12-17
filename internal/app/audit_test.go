@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/italolelis/proton-mail-mcp/internal/config"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit"
 )
 
@@ -129,5 +130,51 @@ func TestAuditRecordsCarryNoMailboxContentOrSecrets(t *testing.T) {
 				t.Errorf("audit record has unexpected key %q: %v", k, rec)
 			}
 		}
+	}
+}
+
+// threadRefs are the thread_id values of the tool_call records, by tool, in order.
+func threadRefs(t *testing.T, h *testkit.Harness) []string {
+	t.Helper()
+	var out []string
+	for _, r := range toolCalls(t, h) {
+		ref, _ := r["thread_id"].(string)
+		out = append(out, ref)
+	}
+	return out
+}
+
+func TestAuditRecordsAStableKeyedReferenceInsteadOfTheThreadID(t *testing.T) {
+	h := testkit.Start(t)
+	seedExchange(t, h)
+	id := threadIDOf(t, h, "Project plan")
+	cs := h.Connect(t)
+
+	h.Call(t, cs, "read_thread", map[string]any{"thread_id": id})
+	h.Call(t, cs, "label_thread", map[string]any{"thread_id": id, "label": "Triage: FYI"})
+	h.Call(t, cs, "save_reply_draft", map[string]any{"thread_id": id, "body": "Reply.\n"})
+
+	refs := threadRefs(t, h)
+	got := refs[len(refs)-3:]
+	if got[0] == "" || got[0] != got[1] || got[1] != got[2] {
+		t.Fatalf("thread_id values = %q, want one non-empty value for every call on the Thread", got)
+	}
+	log := h.AuditLog()
+	// The Thread ID encodes the root Message-ID, which can carry an address.
+	for _, leak := range []string{id, "plan-1@sender.test", "sender.test", "ann@"} {
+		if strings.Contains(log, leak) {
+			t.Errorf("audit log contains %q", leak)
+		}
+	}
+
+	// Another server secret gives another reference, so the value cannot be recomputed without it.
+	other := testkit.Start(t, func(c *config.Config) { c.DraftSecret = "another-draft-secret-0123456789abcdef" })
+	seedExchange(t, other)
+	if otherID := threadIDOf(t, other, "Project plan"); otherID != id {
+		t.Fatalf("the same seeded Thread got IDs %q and %q", id, otherID)
+	}
+	other.Call(t, other.Connect(t), "read_thread", map[string]any{"thread_id": id})
+	if o := threadRefs(t, other); o[len(o)-1] == "" || o[len(o)-1] == got[0] {
+		t.Errorf("reference under another secret = %q, want a different non-empty value than %q", o[len(o)-1], got[0])
 	}
 }

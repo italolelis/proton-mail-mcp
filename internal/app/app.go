@@ -50,7 +50,7 @@ func New(cfg config.Config, auditOut io.Writer) (*App, error) {
 		Config:  cfg,
 		Mailbox: mb,
 		Access:  access.New(mb),
-		Audit:   audit.New(auditOut),
+		Audit:   audit.New(auditOut, []byte(cfg.DraftSecret)),
 		Quota:   quota.New(time.Now),
 	}
 

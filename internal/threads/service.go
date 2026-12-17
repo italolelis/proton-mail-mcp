@@ -124,7 +124,7 @@ func (s *Service) expand(ctx context.Context, folders []string, sent map[string]
 					return nil, err
 				}
 				for _, meta := range metas {
-					seen[meta.Location] = true
+					seen[mailbox.Location{Folder: f, UID: meta.Location.UID}] = true
 					m := parseMeta(meta, s.owner, sent)
 					copies = append(copies, m)
 					for _, id := range idsOf(m) {

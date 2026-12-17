@@ -248,6 +248,9 @@ func TestReplyDraftFailsWhenBridgeChangesTheSender(t *testing.T) {
 	if !res.IsError {
 		t.Fatal("save_reply_draft reported success for a draft saved with another sender")
 	}
+	if id := draftIDIn(testkit.Text(res)); id == "" {
+		t.Errorf("error %q does not name the saved draft's draft_id", testkit.Text(res))
+	}
 }
 
 func TestReplyDraftAuditRecordsCarryTheThreadIDButNoContent(t *testing.T) {
@@ -270,7 +273,7 @@ func TestReplyDraftAuditRecordsCarryTheThreadIDButNoContent(t *testing.T) {
 			}
 		}
 	}
-	if len(replies) != 2 || replies[0]["outcome"] != "ok" || replies[0]["thread_id"] != id ||
+	if len(replies) != 2 || replies[0]["outcome"] != "ok" || replies[0]["thread_id"] == nil ||
 		replies[1]["outcome"] != "backend_unavailable" {
 		t.Errorf("save_reply_draft records = %v", replies)
 	}

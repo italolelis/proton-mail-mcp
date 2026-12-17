@@ -6,7 +6,7 @@ alone holds the mailbox credential.
 
 It connects to Proton Mail Bridge over loopback IMAP: Bridge handles Proton sign-in, session state and decryption,
 and the server holds only Bridge's IMAP credentials. A direct Proton API client stopped at Proton's human
-verification, so Bridge is the access path ([ADR 0001](docs/adr/0001-proton-api-not-bridge.md)).
+verification, so Bridge is the access path ([ADR 0001](docs/adr/0001-access-proton-mail-through-bridge-imap.md)).
 
 **Status:** Release 1. `mail-mcp` serves seven bearer-authenticated MCP tools (`mailbox_status`, `list_threads`,
 `read_thread`, `label_thread`, `create_draft`, `save_reply_draft`, `update_draft`) and a `/healthz` endpoint. It
