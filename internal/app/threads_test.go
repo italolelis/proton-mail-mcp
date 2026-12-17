@@ -40,6 +40,8 @@ type threadMessage struct {
 	Body          string          `json:"body"`
 	BodyTruncated bool            `json:"body_truncated"`
 	Attachments   []attachmentOut `json:"attachments"`
+	// AttachmentsTruncated is a pointer so a missing field fails the tests that read it.
+	AttachmentsTruncated *bool `json:"attachments_truncated"`
 }
 
 type readThreadOut struct {
@@ -354,6 +356,9 @@ func TestAttachmentsAreMetadataAndInlineImagesAreOmitted(t *testing.T) {
 	if len(m.Attachments) != 1 {
 		t.Fatalf("attachments = %+v, want only the PDF", m.Attachments)
 	}
+	if m.AttachmentsTruncated == nil || *m.AttachmentsTruncated {
+		t.Errorf("attachments_truncated = %v, want false for a message read whole", m.AttachmentsTruncated)
+	}
 	a := m.Attachments[0]
 	if a.Filename != "report.pdf" || a.ContentType != "application/pdf" || a.Size != len("ATTACHMENT-CONTENT-CANARY") {
 		t.Errorf("attachment = %+v", a)
@@ -361,6 +366,44 @@ func TestAttachmentsAreMetadataAndInlineImagesAreOmitted(t *testing.T) {
 	for _, leak := range []string{"ATTACHMENT-CONTENT-CANARY", "QVRUQUNITUVOVC1DT05URU5ULUNBTkFSWQ", "INLINE-IMAGE-BYTES", "SU5MSU5F"} {
 		if strings.Contains(m.Body, leak) {
 			t.Errorf("body leaks %q", leak)
+		}
+	}
+}
+
+func TestAttachmentsPastTheReadCapAreSignalled(t *testing.T) {
+	h := testkit.Start(t)
+	big := strings.Repeat(strings.Repeat("A", 76)+"\n", 6<<20/77)
+	body := strings.Join([]string{
+		"--outer",
+		"Content-Type: text/plain; charset=utf-8",
+		"",
+		"Two files attached.",
+		"--outer",
+		`Content-Type: application/octet-stream; name="big.bin"`,
+		`Content-Disposition: attachment; filename="big.bin"`,
+		"Content-Transfer-Encoding: base64",
+		"",
+		big,
+		"--outer",
+		`Content-Type: application/pdf; name="late.pdf"`,
+		`Content-Disposition: attachment; filename="late.pdf"`,
+		"Content-Transfer-Encoding: base64",
+		"",
+		"QVRUQUNITUVOVC1DT05URU5ULUNBTkFSWQ==",
+		"--outer--",
+		"",
+	}, "\n")
+	m := readOnly(t, h, msg{
+		id: "<att-big@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Files",
+		date: rfcDate(1), contentType: `multipart/mixed; boundary=outer`, body: body,
+	})
+
+	if m.AttachmentsTruncated == nil || !*m.AttachmentsTruncated {
+		t.Errorf("attachments_truncated = %v, want true when the message is larger than the read cap", m.AttachmentsTruncated)
+	}
+	for _, a := range m.Attachments {
+		if a.Filename == "late.pdf" {
+			t.Errorf("attachment %q past the read cap was listed; the test needs it out of reach", a.Filename)
 		}
 	}
 }

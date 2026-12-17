@@ -43,6 +43,9 @@ type Rendered struct {
 	Text        string
 	Truncated   bool
 	Attachments []Attachment
+	// AttachmentsTruncated says the message was cut before its end, so attachments after the
+	// cut are missing from Attachments and the last one's Size may be short.
+	AttachmentsTruncated bool
 }
 
 // Render renders a raw RFC 5322 message. incomplete says raw was cut before its end, so the
@@ -54,7 +57,7 @@ func Render(raw []byte, incomplete bool) Rendered {
 
 	mr, err := mail.CreateReader(bytes.NewReader(raw))
 	if err != nil && !gomessage.IsUnknownCharset(err) && !gomessage.IsUnknownEncoding(err) {
-		return Rendered{Text: "[body could not be parsed]", Truncated: incomplete}
+		return Rendered{Text: "[body could not be parsed]", Truncated: incomplete, AttachmentsTruncated: incomplete}
 	}
 	for {
 		p, err := mr.NextPart()
@@ -96,6 +99,7 @@ func Render(raw []byte, incomplete bool) Rendered {
 	}
 	out.Text, out.Truncated = capRunes(text, MaxRunes)
 	out.Truncated = out.Truncated || incomplete || partCut
+	out.AttachmentsTruncated = incomplete
 	if out.Truncated && !strings.HasSuffix(out.Text, TruncatedMarker) {
 		out.Text += TruncatedMarker
 	}

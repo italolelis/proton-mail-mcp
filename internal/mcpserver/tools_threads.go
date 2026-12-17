@@ -77,6 +77,8 @@ type threadMessageOut struct {
 	Body          string                `json:"body" jsonschema:"plain-text body; a link shows as its text and [link: domain]"`
 	BodyTruncated bool                  `json:"body_truncated"`
 	Attachments   []threadAttachmentOut `json:"attachments" jsonschema:"attachment metadata; content is never returned"`
+	// AttachmentsTruncated is set when the message was too large to read whole.
+	AttachmentsTruncated bool `json:"attachments_truncated" jsonschema:"true: the message was larger than the server reads, so attachments past that point are not listed and the last size may be short"`
 }
 
 type readThreadOut struct {
@@ -133,7 +135,8 @@ func registerThreads(ts *toolset) {
 		Name: "read_thread",
 		Description: "Read every message of a Thread, oldest first, as plain text. HTML is converted, links keep " +
 			"their text and show only their domain, inline images are omitted, each body is capped at about 20,000 " +
-			"characters and attachments are listed as metadata. Unread messages stay unread.",
+			"characters and attachments are listed as metadata; attachments_truncated marks a message too large to list " +
+			"them all. Unread messages stay unread.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
 		t, err := svc.Find(ctx, in.ThreadID)
@@ -171,17 +174,18 @@ func renderBody(ctx context.Context, r mailbox.MessageReader, m threads.Message)
 
 func toMessageOut(m threads.Message, body sanitize.Rendered) threadMessageOut {
 	o := threadMessageOut{
-		MessageID:     untrustedLine(m.MessageID),
-		Direction:     "received",
-		ReplyTo:       addressList(m.ReplyTo),
-		To:            addressList(m.To),
-		Cc:            addressList(m.Cc),
-		Subject:       untrustedLine(m.Subject),
-		Date:          m.Date.UTC(),
-		Unread:        m.Unread,
-		Body:          body.Text,
-		BodyTruncated: body.Truncated,
-		Attachments:   []threadAttachmentOut{},
+		MessageID:            untrustedLine(m.MessageID),
+		Direction:            "received",
+		ReplyTo:              addressList(m.ReplyTo),
+		To:                   addressList(m.To),
+		Cc:                   addressList(m.Cc),
+		Subject:              untrustedLine(m.Subject),
+		Date:                 m.Date.UTC(),
+		Unread:               m.Unread,
+		Body:                 body.Text,
+		BodyTruncated:        body.Truncated,
+		AttachmentsTruncated: body.AttachmentsTruncated,
+		Attachments:          []threadAttachmentOut{},
 	}
 	if m.Sent {
 		o.Direction = "sent"
