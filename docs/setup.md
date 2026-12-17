@@ -75,3 +75,14 @@ Upstream session signals Bridge exposes over IMAP (from the Bridge v3.27.2 sourc
 
 So `ok` establishes that cached mail is readable. A successful read of cached mail cannot establish that Bridge
 is in sync with Proton or that writes will succeed; write failures surface on the write tools themselves.
+
+## Reply drafts through stock Bridge
+
+Bridge forwards only the subject, recipients, body and Message-ID of an appended draft. It drops `In-Reply-To` and
+`References` and sets no Proton reply parent. The Mail server still writes both headers, and it recognises a Reply
+draft after a restart from the signed Message-ID alone, so the dropped headers do not affect it.
+
+Where Proton Mail shows such a draft is **not yet observed**. To record it, run
+`TestBridgeKeepsAReplyDraftRecognisableAfterRestart` (see `test/integration`) against a disposable mailbox with
+`MAIL_MCP_IT_KEEP_REPLY_DRAFT=1`, open the draft it logs in the Proton Mail web app, note here whether it opens inside
+the original conversation or on its own, then delete it. Until then, assume it opens on its own.
