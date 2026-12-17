@@ -31,6 +31,13 @@ var (
 	ErrNotVerified = errors.New("draft was saved but could not be verified")
 )
 
+// UnverifiedError is ErrNotVerified for a draft that was appended: ID is its draft ID, so an
+// agent can still revise the draft and the owner can find it. Its text is safe to show an agent.
+type UnverifiedError struct{ ID string }
+
+func (e *UnverifiedError) Error() string { return ErrNotVerified.Error() }
+func (e *UnverifiedError) Unwrap() error { return ErrNotVerified }
+
 // Draft is a Server draft as it currently stands in Drafts.
 type Draft struct {
 	Marker

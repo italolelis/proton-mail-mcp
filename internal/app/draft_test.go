@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -209,7 +210,24 @@ func TestCreateDraftFailsWhenBridgeChangesTheSender(t *testing.T) {
 	if recs := toolCalls(t, h); len(recs) != 1 || recs[0]["outcome"] != "backend_error" {
 		t.Errorf("audit = %v, want one backend_error", recs)
 	}
+
+	// The error names the saved draft, so it stays addressable: the agent can revise it.
+	id := draftIDIn(testkit.Text(res))
+	stored := h.IMAP.Messages(t, "Drafts")
+	if id == "" || len(stored) != 1 || !strings.Contains(stored[0].Header(t, "Message-Id"), id) {
+		t.Fatalf("error %q does not name the draft_id of the one saved draft", testkit.Text(res))
+	}
+	h.IMAP.StopRewritingDraftSender()
+	got := updateDraft(t, h, map[string]any{"draft_id": id, "body": "Revised.\n"})
+	if got.DraftID != id {
+		t.Errorf("update_draft of the unverified draft = %+v", got)
+	}
 }
+
+var draftIDPattern = regexp.MustCompile(`mcp1\.[a-z]\.[a-z0-9]+\.[a-z0-9]+`)
+
+// draftIDIn is the draft ID named in an error text, or "".
+func draftIDIn(text string) string { return draftIDPattern.FindString(text) }
 
 func TestCreateDraftAuditRecordsCarryNoDraftContent(t *testing.T) {
 	h := testkit.Start(t)

@@ -52,7 +52,7 @@ func (s *Service) CreateReply(ctx context.Context, t threads.Thread, body string
 	if err := env.validate(); err != nil {
 		return Draft{}, err
 	}
-	return s.write(ctx, s.codec.Mint(Reply), env, body, nil)
+	return s.create(ctx, Reply, env, body)
 }
 
 // lastIncoming is the newest message of t that the owner did not write and that can be answered.

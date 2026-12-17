@@ -45,7 +45,7 @@ type NewDraft struct {
 
 // CreateNew validates req, takes one unit of the draft write budget, appends the New draft to
 // Drafts and returns it as read back from Drafts. Bridge may rewrite the sender; a read-back
-// that does not match the request returns ErrNotVerified.
+// that does not match the request returns an *UnverifiedError naming the saved draft.
 func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 	from, err := s.sender(req.From)
 	if err != nil {
@@ -55,7 +55,7 @@ func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
-	return s.write(ctx, s.codec.Mint(New), env, req.Body, nil)
+	return s.create(ctx, New, env, req.Body)
 }
 
 // sender resolves the requested sender against the trusted identities.

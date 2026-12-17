@@ -70,7 +70,11 @@ func toDraftOut(d drafts.Draft) draftOut {
 // draftError maps a drafts error to an audit outcome and fixed agent-facing text.
 func draftError(ctx context.Context, err error) error {
 	var in *drafts.InputError
+	var unverified *drafts.UnverifiedError
 	switch {
+	case errors.As(err, &unverified):
+		return toolError(ctx, audit.BackendError, drafts.ErrNotVerified.Error()+"; it may differ from the request. "+
+			"draft_id: "+unverified.ID+"; check it in Drafts, then revise it with update_draft or leave it for the owner")
 	case errors.As(err, &in):
 		return toolError(ctx, audit.InvalidInput, in.Error())
 	case errors.Is(err, drafts.ErrSenderNotAllowed):

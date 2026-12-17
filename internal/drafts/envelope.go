@@ -2,6 +2,7 @@ package drafts
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/emersion/go-message/mail"
@@ -60,6 +61,17 @@ func (s *Service) write(ctx context.Context, marker Marker, env envelope, body s
 		return Draft{}, err
 	}
 	return s.appended(ctx, marker, before, env.from.Address)
+}
+
+// create writes a new Server draft carrying a fresh marker of kind. A draft that was appended
+// but did not verify returns an *UnverifiedError naming it.
+func (s *Service) create(ctx context.Context, kind Kind, env envelope, body string) (Draft, error) {
+	marker := s.codec.Mint(kind)
+	d, err := s.write(ctx, marker, env, body, nil)
+	if errors.Is(err, ErrNotVerified) {
+		return Draft{}, &UnverifiedError{ID: marker.ID}
+	}
+	return d, err
 }
 
 // appended finds the one item carrying marker that is not among before and checks it is the
