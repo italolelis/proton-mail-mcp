@@ -66,3 +66,22 @@ func (c *Client) FindDrafts(ctx context.Context, fragment string) ([]mailbox.Sto
 	})
 	return out, err
 }
+
+// TrashDrafts moves items from Drafts to Trash with MOVE, which Bridge turns into a Proton
+// move to Trash; nothing is expunged or deleted for good.
+func (c *Client) TrashDrafts(ctx context.Context, uids []uint32) error {
+	if len(uids) == 0 {
+		return nil
+	}
+	set := make([]imap.UID, 0, len(uids))
+	for _, u := range uids {
+		set = append(set, imap.UID(u))
+	}
+	return c.do(ctx, func(conn *imapclient.Client) error {
+		if _, err := conn.Select(mailbox.DraftsMailbox, nil).Wait(); err != nil {
+			return err
+		}
+		_, err := conn.Move(imap.UIDSetNum(set...), mailbox.TrashMailbox).Wait()
+		return err
+	})
+}

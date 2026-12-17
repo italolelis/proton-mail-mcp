@@ -3,10 +3,12 @@ package drafts
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
@@ -38,6 +40,10 @@ type Draft struct {
 	Cc      []string
 	Bcc     []string
 	Subject string
+	// InReplyTo and References are the reply headers, when the item still carries them; stock
+	// Bridge drops both.
+	InReplyTo  string
+	References []string
 	// Unsent reports that the item carries the \Draft flag.
 	Unsent bool
 }
@@ -48,6 +54,9 @@ type Service struct {
 	codec      Codec
 	budget     Budget
 	identities Identities
+	// updateMu serialises Update, so concurrent replacements of one draft cannot both trash
+	// the same version or leave two current ones.
+	updateMu sync.Mutex
 }
 
 // Identities are the mailbox owner's trusted sender addresses.
@@ -70,17 +79,9 @@ func (s *Service) Resolve(ctx context.Context, id string) (Draft, error) {
 	if err != nil || want.ID != strings.TrimSpace(id) {
 		return Draft{}, ErrNotServerDraft
 	}
-	items, err := s.store.FindDrafts(ctx, want.ID)
+	found, err := s.items(ctx, want.ID)
 	if err != nil {
 		return Draft{}, err
-	}
-	var found []Draft
-	for _, it := range items {
-		d, err := s.parse(it)
-		if err != nil || d.ID != want.ID {
-			continue
-		}
-		found = append(found, d)
 	}
 	switch len(found) {
 	case 0:
@@ -90,6 +91,24 @@ func (s *Service) Resolve(ctx context.Context, id string) (Draft, error) {
 	default:
 		return Draft{}, ErrAmbiguous
 	}
+}
+
+// items are the items in Drafts whose own Message-ID verifies as the marker id, in UID order.
+func (s *Service) items(ctx context.Context, id string) ([]Draft, error) {
+	stored, err := s.store.FindDrafts(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var found []Draft
+	for _, it := range stored {
+		d, err := s.parse(it)
+		if err != nil || d.ID != id {
+			continue
+		}
+		found = append(found, d)
+	}
+	slices.SortFunc(found, func(a, b Draft) int { return cmp.Compare(a.UID, b.UID) })
+	return found, nil
 }
 
 // parse reads an item's header and verifies its own Message-ID.
@@ -113,6 +132,16 @@ func (s *Service) parse(it mailbox.StoredDraft) (Draft, error) {
 	}
 	d.To, d.Cc, d.Bcc = addresses(h, "To"), addresses(h, "Cc"), addresses(h, "Bcc")
 	d.Subject, _ = h.Subject()
+	if ids, err := h.MsgIDList("In-Reply-To"); err == nil && len(ids) > 0 {
+		d.InReplyTo = ids[0]
+	}
+	refs, _ := h.MsgIDList("References")
+	for _, r := range refs {
+		// Bridge adds its own Proton message ID to References; it is not a real Message-ID.
+		if !strings.HasSuffix(r, "@protonmail.internalid") {
+			d.References = append(d.References, r)
+		}
+	}
 	return d, nil
 }
 

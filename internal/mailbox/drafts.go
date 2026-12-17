@@ -6,6 +6,10 @@ import "context"
 // only destination for draft writes.
 const DraftsMailbox = "Drafts"
 
+// TrashMailbox is the mailbox Bridge exposes for Proton's Trash (special use \Trash). Replacing
+// a Server draft is the only write that moves anything there.
+const TrashMailbox = "Trash"
+
 // FlagDraft is the IMAP flag of an unsent draft.
 const FlagDraft = `\Draft`
 
@@ -28,4 +32,6 @@ type DraftStore interface {
 	AppendDraft(ctx context.Context, raw []byte) error
 	// FindDrafts returns the items in DraftsMailbox whose Message-ID header contains fragment.
 	FindDrafts(ctx context.Context, fragment string) ([]StoredDraft, error)
+	// TrashDrafts moves the items with uids from DraftsMailbox to TrashMailbox.
+	TrashDrafts(ctx context.Context, uids []uint32) error
 }

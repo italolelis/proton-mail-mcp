@@ -44,6 +44,7 @@ func New(deps Deps) *mcp.Server {
 	registerThreads(ts)
 	registerCreateDraft(ts)
 	registerSaveReplyDraft(ts)
+	registerUpdateDraft(ts)
 
 	ts.srv.AddReceivingMiddleware(auditMiddleware(deps.Audit, ts.names))
 	return ts.srv

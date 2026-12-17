@@ -24,8 +24,12 @@ var draftReplyHeadersDropped sync.Map // *Fake -> bool
 // and References, as stock Bridge does: it forwards neither to Proton.
 func (f *Fake) DropDraftReplyHeaders() { draftReplyHeadersDropped.Store(f, true) }
 
-// Append stores a message, applying RewriteDraftSender and DropDraftReplyHeaders to Drafts.
+// Append stores a message, applying RefuseDraftAppends, RewriteDraftSender and
+// DropDraftReplyHeaders to Drafts.
 func (s *session) Append(mailbox string, r imap.LiteralReader, options *imap.AppendOptions) (*imap.AppendData, error) {
+	if mailbox == "Drafts" && s.fake.refuses("append-drafts") {
+		return nil, errRefused
+	}
 	addr, rewrite := draftSenders.Load(s.fake)
 	_, drop := draftReplyHeadersDropped.Load(s.fake)
 	if (!rewrite && !drop) || mailbox != "Drafts" {
