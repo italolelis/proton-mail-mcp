@@ -2,33 +2,32 @@
 status: accepted
 ---
 
-# Talk to Proton's API directly, not through Bridge
+# Access Proton Mail through Bridge IMAP
 
-The **Mail server** reaches the mailbox through Proton's own Go client library, go-proton-api (MIT, maintained by
-Proton AG), not through Proton Mail Bridge's IMAP. Bridge drops `In-Reply-To`/`References` when a draft is saved over
-IMAP and never sets a parent message, so every **Reply draft** opened as a new conversation (v3.27.2,
-`internal/services/imapservice/connector.go`, `createDraftWithParser`; community fixes #526/#538/#541 sit unmerged).
-The API's `CreateDraft` takes `ParentID` and `Action: ReplyAction`, so replies thread; labels are native; and there is
-no Bridge to run, no 1.7 GB cache, no `pass`/GPG keychain, and no decrypted copy of the mailbox at rest.
+The **Mail server** will use Go and `github.com/emersion/go-imap/v2` to connect to Proton Mail Bridge over loopback.
+Bridge handles Proton account sign-in, session state, and decryption. The **Mail server** authenticates to IMAP with
+the credentials Bridge generates. [Go IMAP library](https://pkg.go.dev/github.com/emersion/go-imap/v2) ·
+[Proton Mail Bridge](https://proton.me/mail/bridge)
 
-## Considered Options
+## Direct API prototype
 
-**Go or Rust in front of Bridge's IMAP.** Keeps the threading bug and all of Bridge's operational weight (a stateful
-vault and keychain, a sidecar bound to loopback, an image built from the `.deb`). It is the fallback if the API path
-fails its prototype.
+On 2026-12-17, Proton rejected the `go-proton-api` default app version with code `2064`. With
+`linux-mail-mcp@0.0.1` and a guest session, Proton returned SRP parameters. The live account login then stopped at
+human verification (`9001`), before TOTP or key unlock. The challenge triggered the Bridge fallback. Session
+restore, the direct API’s reply placement, `ConversationID`, and draft `ExternalID` retention remain unverified.
+[Probe and live results](../../cmd/proton-api-prototype/README.md)
 
-**Build Bridge from source with #526 applied.** Fixes threading, but means maintaining a patched mail client and
-drifting from upstream.
+## Reply drafts
 
-**Rust.** Proton maintains no Rust client library, so Rust would in practice mean the Bridge path.
+Bridge v3.27.2’s IMAP draft creation forwards the parsed `ExternalID` but omits `ParentID` and `Action` in its Proton
+API call. A reply saved through IMAP can open as a separate conversation in Proton Mail. The Bridge design needs to
+account for that limitation and verify the **Server draft** marker through an IMAP round trip. Carrying a patched
+Bridge to restore web threading would add a maintained fork. [Bridge draft creation](https://github.com/ProtonMail/proton-bridge/blob/v3.27.2/internal/services/imapservice/connector.go)
 
 ## Consequences
 
-- We own login: SRP, 2FA and mailbox-password key unlock, done once interactively. We store only the refresh token and
-  the derived key passphrase, encrypted at rest. Proton rotates refresh tokens, so exactly one instance may run.
-- Proton's API is undocumented for third parties, and Proton may challenge or refuse a login from an app it does not
-  recognise. This is the deciding unknown, and the first prototype exists to answer it.
-- No body search: Proton cannot search encrypted bodies on its servers, and the only workaround (a local decrypted
-  index, which is what Bridge keeps) is what this decision removes. Search covers metadata only.
-- The **Mail server**'s rules bind only agents whose sole path to the mailbox is the server. Anyone who can read the
-  host or volume holding the **Mailbox credential** can bypass them, so deployments must keep agents off that host.
+- Deployment needs to keep Bridge’s vault, keychain, and cache across restarts. The homelab deployment plan needs to
+  account for Bridge and keep IMAP on loopback.
+- Search remains metadata-only. The **Mail server** can use mail headers such as `Message-ID` and `References`
+  to reconstruct **Threads** from IMAP messages.
+- The **Mail server** enforces the agent-facing rules. Its IMAP credentials and Bridge state stay inaccessible to agents.
