@@ -25,6 +25,9 @@ import (
 // Token is the bearer token the harness configures and its default client presents.
 const Token = "test-bearer-token-0123456789abcdef"
 
+// DraftSecret is the draft marker secret the harness configures.
+const DraftSecret = "test-draft-secret-0123456789abcdef"
+
 // Addresses the harness configures as the mailbox owner's trusted identities.
 const (
 	PrimaryAddress = "owner@example.test"
@@ -55,6 +58,7 @@ func Start(t testing.TB, opts ...func(*config.Config)) *Harness {
 		PrimaryAddress:   PrimaryAddress,
 		AllowedAddresses: []string{PrimaryAddress, AliasAddress},
 		Limits:           config.DefaultLimits(),
+		DraftSecret:      DraftSecret,
 	}
 	for _, o := range opts {
 		o(&cfg)
