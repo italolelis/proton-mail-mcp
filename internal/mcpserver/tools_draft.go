@@ -9,6 +9,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/drafts"
 	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/quota"
 )
 
 type createDraftIn struct {
@@ -37,7 +38,7 @@ func draftService(d Deps) *drafts.Service {
 	return drafts.NewService(
 		d.Mailbox,
 		drafts.NewCodec(d.Config.DraftSecret),
-		drafts.NewBudget(d.Quota, d.Config.Bridge.Username, d.Config.Limits.DraftWritesPerHour),
+		quota.NewBudget(d.Quota, quota.DraftWrites, d.Config.Bridge.Username, d.Config.Limits.DraftWritesPerHour),
 		drafts.Identities{Primary: d.Config.PrimaryAddress, Allowed: d.Config.AllowedAddresses},
 	)
 }

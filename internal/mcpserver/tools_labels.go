@@ -9,6 +9,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/labels"
 	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
@@ -30,7 +31,7 @@ func registerLabelThread(ts *toolset) {
 	svc := labels.New(
 		threads.New(d.Mailbox, d.Config.AllowedAddresses),
 		d.Mailbox,
-		labels.NewBudget(d.Quota, d.Config.Bridge.Username, d.Config.Limits.LabelApplicationsPerHour),
+		quota.NewBudget(d.Quota, quota.LabelApplications, d.Config.Bridge.Username, d.Config.Limits.LabelApplicationsPerHour),
 	)
 	addTool(ts, &mcp.Tool{
 		Name: "label_thread",

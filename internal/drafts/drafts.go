@@ -15,6 +15,7 @@ import (
 	"github.com/emersion/go-message/textproto"
 
 	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/quota"
 )
 
 // Errors of resolving and saving Server drafts. Their text is safe to show an agent.
@@ -52,7 +53,7 @@ type Draft struct {
 type Service struct {
 	store      mailbox.DraftStore
 	codec      Codec
-	budget     Budget
+	budget     quota.Budget
 	identities Identities
 	// updateMu serialises Update, so concurrent replacements of one draft cannot both trash
 	// the same version or leave two current ones.
@@ -66,7 +67,7 @@ type Identities struct {
 }
 
 // NewService returns a Service writing through store.
-func NewService(store mailbox.DraftStore, codec Codec, budget Budget, ids Identities) *Service {
+func NewService(store mailbox.DraftStore, codec Codec, budget quota.Budget, ids Identities) *Service {
 	return &Service{store: store, codec: codec, budget: budget, identities: ids}
 }
 

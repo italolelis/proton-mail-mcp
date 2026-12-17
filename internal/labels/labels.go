@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
@@ -49,11 +50,11 @@ type Finder interface {
 type Service struct {
 	threads Finder
 	writer  mailbox.LabelWriter
-	budget  Budget
+	budget  quota.Budget
 }
 
 // New returns a Service.
-func New(f Finder, w mailbox.LabelWriter, b Budget) *Service {
+func New(f Finder, w mailbox.LabelWriter, b quota.Budget) *Service {
 	return &Service{threads: f, writer: w, budget: b}
 }
 
