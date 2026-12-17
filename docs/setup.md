@@ -1,7 +1,7 @@
 # Running mail-mcp
 
 `mail-mcp` is the **Mail server**. It reaches one Proton mailbox through Proton Mail Bridge's IMAP service on
-loopback ([ADR 0001](adr/0001-proton-api-not-bridge.md): Bridge handles Proton sign-in, session state and
+loopback ([ADR 0001](adr/0001-access-proton-mail-through-bridge-imap.md): Bridge handles Proton sign-in, session state and
 decryption; the Mail server holds only Bridge's IMAP credentials). Agents reach it over MCP (streamable HTTP) with a
 bearer token.
 
