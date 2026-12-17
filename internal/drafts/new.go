@@ -74,10 +74,19 @@ func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 	}
 
 	marker := s.codec.Mint(New)
-	raw, err := buildMIME(marker.MessageID(domainOf(s.identities.Primary)), from, to, cc, bcc, req.Subject, req.Body)
+	raw, err := buildMIME(marker.MessageID(domainOf(s.identities.Primary)), header{
+		from: from, to: to, cc: cc, bcc: bcc, subject: req.Subject,
+	}, req.Body)
 	if err != nil {
 		return Draft{}, invalid("draft could not be encoded")
 	}
+	return s.save(ctx, raw, marker, from.Address)
+}
+
+// save takes one unit of the draft write budget, appends raw to Drafts and returns the draft as
+// read back. A read-back that is not the unsent draft of marker's kind from sender returns
+// ErrNotVerified.
+func (s *Service) save(ctx context.Context, raw []byte, marker Marker, sender string) (Draft, error) {
 	if !s.budget.Take() {
 		return Draft{}, ErrLimit
 	}
@@ -91,7 +100,7 @@ func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 		}
 		return Draft{}, err
 	}
-	if d.Kind != New || !d.Unsent || d.From != from.Address {
+	if d.Kind != marker.Kind || !d.Unsent || d.From != sender {
 		return Draft{}, ErrNotVerified
 	}
 	return d, nil
@@ -166,20 +175,33 @@ func domainOf(addr string) string {
 	return "mail-mcp.invalid"
 }
 
+// header is what a Server draft's header holds besides its Message-ID.
+type header struct {
+	from        *mail.Address
+	to, cc, bcc []*mail.Address
+	subject     string
+	inReplyTo   string
+	references  []string
+}
+
 // buildMIME encodes a single-part text/plain UTF-8 draft with CRLF line endings.
-func buildMIME(messageID string, from *mail.Address, to, cc, bcc []*mail.Address, subject, body string) ([]byte, error) {
+func buildMIME(messageID string, hd header, body string) ([]byte, error) {
 	var h mail.Header
 	h.SetDate(time.Now())
-	h.SetAddressList("From", []*mail.Address{from})
-	h.SetAddressList("To", to)
-	if len(cc) > 0 {
-		h.SetAddressList("Cc", cc)
+	h.SetAddressList("From", []*mail.Address{hd.from})
+	h.SetAddressList("To", hd.to)
+	if len(hd.cc) > 0 {
+		h.SetAddressList("Cc", hd.cc)
 	}
-	if len(bcc) > 0 {
-		h.SetAddressList("Bcc", bcc)
+	if len(hd.bcc) > 0 {
+		h.SetAddressList("Bcc", hd.bcc)
 	}
-	h.SetSubject(subject)
+	h.SetSubject(hd.subject)
 	h.SetMessageID(messageID)
+	if hd.inReplyTo != "" {
+		h.SetMsgIDList("In-Reply-To", []string{hd.inReplyTo})
+		h.SetMsgIDList("References", hd.references)
+	}
 	h.Set("Content-Type", "text/plain; charset=utf-8")
 	var buf bytes.Buffer
 	w, err := mail.CreateSingleInlineWriter(&buf, h)

@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/drafts"
 	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
+	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
 func liveConfig(t *testing.T) config.Config {
@@ -44,15 +46,21 @@ func liveConfig(t *testing.T) config.Config {
 
 func service(t *testing.T, cfg config.Config) *drafts.Service {
 	t.Helper()
+	c := bridgeClient(t, cfg)
+	return drafts.NewService(c, drafts.NewCodec(cfg.DraftSecret),
+		drafts.NewBudget(quota.New(time.Now), cfg.Bridge.Username, 100),
+		drafts.Identities{Primary: cfg.PrimaryAddress, Allowed: cfg.AllowedAddresses})
+}
+
+func bridgeClient(t *testing.T, cfg config.Config) *imapbridge.Client {
+	t.Helper()
 	c := imapbridge.New(imapbridge.Options{
 		Addr: cfg.Bridge.Addr, Username: cfg.Bridge.Username, Password: cfg.Bridge.Password,
 		TLSConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // loopback Bridge
 		Timeout:   time.Minute,
 	})
 	t.Cleanup(func() { _ = c.Close() })
-	return drafts.NewService(c, drafts.NewCodec(cfg.DraftSecret),
-		drafts.NewBudget(quota.New(time.Now), cfg.Bridge.Username, 100),
-		drafts.Identities{Primary: cfg.PrimaryAddress, Allowed: cfg.AllowedAddresses})
+	return c
 }
 
 // raw is a direct IMAP session for inspection and cleanup only.
@@ -148,4 +156,66 @@ func TestBridgeKeepsTheDraftMarkerAndTheDraftStaysUnsent(t *testing.T) {
 	if again.Kind != drafts.New || !again.Unsent || again.From != cfg.PrimaryAddress {
 		t.Errorf("resolved %+v", again)
 	}
+}
+
+// TestBridgeKeepsAReplyDraftRecognisableAfterRestart is the round trip ticket #7 asks for: save a
+// Reply draft to the newest Thread with an incoming message, fetch it back, record which reply
+// headers Bridge kept, and check a fresh server process still sees a Reply draft. The mailbox
+// needs at least one received message addressed to a configured owner address.
+//
+// Manual follow-up, recorded in docs/setup.md: with MAIL_MCP_IT_KEEP_REPLY_DRAFT=1 the draft stays
+// in Drafts; open it in Proton Mail, note whether it opens inside the original conversation or on
+// its own, then delete it.
+func TestBridgeKeepsAReplyDraftRecognisableAfterRestart(t *testing.T) {
+	cfg := liveConfig(t)
+	ctx := context.Background()
+
+	list, err := threads.New(bridgeClient(t, cfg), cfg.AllowedAddresses).List(ctx, 50)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var d drafts.Draft
+	for _, th := range list {
+		found, err := threads.New(bridgeClient(t, cfg), cfg.AllowedAddresses).Find(ctx, th.ID)
+		if err != nil {
+			continue
+		}
+		d, err = service(t, cfg).CreateReply(ctx, found, "Disposable reply draft.", false)
+		if errors.Is(err, drafts.ErrNoParent) || errors.Is(err, drafts.ErrNoSender) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("CreateReply: %v", err)
+		}
+		break
+	}
+	if d.ID == "" {
+		t.Skip("no Thread with an incoming message addressed to an owner address")
+	}
+
+	c := raw(t, cfg)
+	msgs := fetchByMessageID(t, c, "Drafts", d.ID)
+	if len(msgs) != 1 {
+		t.Fatalf("%d Drafts items carry the marker, want 1", len(msgs))
+	}
+	if os.Getenv("MAIL_MCP_IT_KEEP_REPLY_DRAFT") != "1" {
+		t.Cleanup(func() { trash(t, c, msgs[0].UID) })
+	}
+	body := msgs[0].FindBodySection(&imap.FetchItemBodySection{Peek: true})
+	mr, err := mail.CreateReader(bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"In-Reply-To", "References"} {
+		t.Logf("observed reply header %s=%q", f, mr.Header.Get(f))
+	}
+
+	again, err := service(t, cfg).Resolve(ctx, d.ID)
+	if err != nil {
+		t.Fatalf("Resolve from a fresh process: %v", err)
+	}
+	if again.Kind != drafts.Reply || !again.Unsent || again.From != d.From || again.Subject != d.Subject {
+		t.Errorf("resolved %+v, created %+v", again, d)
+	}
+	t.Logf("open the draft %q in Proton Mail and record where it appears in docs/setup.md", d.Subject)
 }
