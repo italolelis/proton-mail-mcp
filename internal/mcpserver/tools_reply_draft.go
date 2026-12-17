@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,13 +27,8 @@ func registerSaveReplyDraft(ts *toolset) {
 			"draft write limit. Proton Mail may show the draft apart from the original conversation.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveReplyDraftIn) (*mcp.CallToolResult, draftOut, error) {
 		t, err := found.Find(ctx, in.ThreadID)
-		switch {
-		case errors.Is(err, threads.ErrInvalidID):
-			return nil, draftOut{}, toolError(ctx, audit.InvalidInput, "invalid thread_id")
-		case errors.Is(err, threads.ErrNotFound):
-			return nil, draftOut{}, toolError(ctx, audit.NotFound, "thread not found")
-		case err != nil:
-			return nil, draftOut{}, draftError(ctx, err)
+		if err != nil {
+			return nil, draftOut{}, mailboxError(ctx, err)
 		}
 		audit.SetThreadID(ctx, t.ID)
 		d, err := svc.CreateReply(ctx, t, in.Body, in.ReplyAll)

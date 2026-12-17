@@ -8,7 +8,6 @@ import (
 
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/drafts"
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 )
 
@@ -96,9 +95,7 @@ func draftError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.BackendError, drafts.ErrCleanup.Error()+"; repeat update_draft with the same draft_id to finish")
 	case errors.Is(err, drafts.ErrNotVerified):
 		return toolError(ctx, audit.BackendError, drafts.ErrNotVerified.Error()+"; check Drafts before retrying")
-	case errors.Is(err, mailbox.ErrUnavailable), errors.Is(err, mailbox.ErrAuth):
-		return toolError(ctx, audit.BackendUnavailable, "mailbox is not usable now; call mailbox_status")
 	default:
-		return toolError(ctx, audit.BackendError, "mailbox rejected the draft write")
+		return mailboxError(ctx, err)
 	}
 }

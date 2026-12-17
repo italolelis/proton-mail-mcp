@@ -110,7 +110,7 @@ func registerThreads(ts *toolset) {
 		}
 		list, err := svc.Search(ctx, filter, limit)
 		if err != nil {
-			return nil, listThreadsOut{}, threadBackendError(ctx, err)
+			return nil, listThreadsOut{}, mailboxError(ctx, err)
 		}
 		out := listThreadsOut{Threads: []threadSummaryOut{}, Note: threadUntrustedNote}
 		for _, t := range list {
@@ -134,13 +134,8 @@ func registerThreads(ts *toolset) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
 		t, err := svc.Find(ctx, in.ThreadID)
-		switch {
-		case errors.Is(err, threads.ErrInvalidID):
-			return nil, readThreadOut{}, toolError(ctx, audit.InvalidInput, "invalid thread_id")
-		case errors.Is(err, threads.ErrNotFound):
-			return nil, readThreadOut{}, toolError(ctx, audit.NotFound, "thread not found")
-		case err != nil:
-			return nil, readThreadOut{}, threadBackendError(ctx, err)
+		if err != nil {
+			return nil, readThreadOut{}, mailboxError(ctx, err)
 		}
 		audit.SetThreadID(ctx, t.ID)
 
@@ -148,7 +143,7 @@ func registerThreads(ts *toolset) {
 		for _, m := range t.Messages {
 			body, err := renderBody(ctx, ts.deps.Mailbox, m)
 			if err != nil {
-				return nil, readThreadOut{}, threadBackendError(ctx, err)
+				return nil, readThreadOut{}, mailboxError(ctx, err)
 			}
 			out.Messages = append(out.Messages, toMessageOut(m, body))
 		}
@@ -235,12 +230,4 @@ func untrustedLine(s string) string {
 		s = string(r[:998])
 	}
 	return s
-}
-
-// threadBackendError ends a call that failed in the mailbox, without exposing the error text.
-func threadBackendError(ctx context.Context, err error) error {
-	if errors.Is(err, mailbox.ErrUnavailable) || errors.Is(err, mailbox.ErrAuth) {
-		return toolError(ctx, audit.BackendUnavailable, "mailbox unavailable; check mailbox_status")
-	}
-	return toolError(ctx, audit.BackendError, "mailbox operation failed")
 }

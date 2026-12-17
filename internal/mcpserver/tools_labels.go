@@ -8,7 +8,6 @@ import (
 
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/labels"
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
@@ -61,13 +60,7 @@ func labelError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.LimitExceeded, labels.ErrLimit.Error())
 	case errors.Is(err, labels.ErrNotTriageLabel):
 		return toolError(ctx, audit.InvalidInput, labels.ErrNotTriageLabel.Error())
-	case errors.Is(err, threads.ErrInvalidID):
-		return toolError(ctx, audit.InvalidInput, "invalid thread_id")
-	case errors.Is(err, threads.ErrNotFound):
-		return toolError(ctx, audit.NotFound, "thread not found")
-	case errors.Is(err, mailbox.ErrUnavailable), errors.Is(err, mailbox.ErrAuth):
-		return toolError(ctx, audit.BackendUnavailable, "mailbox unavailable; check mailbox_status")
 	default:
-		return toolError(ctx, audit.BackendError, "mailbox operation failed")
+		return mailboxError(ctx, err)
 	}
 }
