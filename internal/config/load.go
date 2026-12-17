@@ -81,6 +81,12 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, err)
 	}
 
+	if cfg.DraftSecret, err = secret(getenv, "MAIL_MCP_DRAFT_SECRET"); err != nil {
+		errs = append(errs, err)
+	} else if len(cfg.DraftSecret) < MinTokenLength {
+		fail("MAIL_MCP_DRAFT_SECRET must be at least %d characters", MinTokenLength)
+	}
+
 	return cfg, errors.Join(errs...)
 }
 

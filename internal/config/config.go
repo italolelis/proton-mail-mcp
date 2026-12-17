@@ -21,6 +21,9 @@ type Config struct {
 	AllowedAddresses []string
 	// Limits are the per-mailbox hourly write budgets.
 	Limits Limits
+	// DraftSecret keys the HMAC in Server draft markers. It must stay the same across
+	// restarts, or the server stops recognising the drafts it made.
+	DraftSecret string
 }
 
 // Bridge is the IMAP connection to Proton Mail Bridge.

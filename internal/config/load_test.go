@@ -14,6 +14,8 @@ import (
 const (
 	token    = "0123456789abcdef0123456789abcdef"
 	password = "bridge-secret-canary"
+	// draftSecret keys Server draft markers.
+	draftSecret = "draft-secret-canary-0123456789abcdef"
 )
 
 func env(overrides map[string]string) func(string) string {
@@ -23,6 +25,7 @@ func env(overrides map[string]string) func(string) string {
 		"MAIL_MCP_BRIDGE_PASSWORD":   password,
 		"MAIL_MCP_PRIMARY_ADDRESS":   "Owner@Example.test",
 		"MAIL_MCP_ALLOWED_ADDRESSES": "alias@example.test, owner@example.test",
+		"MAIL_MCP_DRAFT_SECRET":      draftSecret,
 	}
 	for k, v := range overrides {
 		base[k] = v
@@ -124,6 +127,8 @@ func TestLoadRejectsUnsafeOrIncompleteConfiguration(t *testing.T) {
 		"non-numeric label limit":  {"MAIL_MCP_LABEL_APPLICATIONS_PER_HOUR": "lots"},
 		"bad timeout":              {"MAIL_MCP_BRIDGE_TIMEOUT": "soon"},
 		"unreadable password file": {"MAIL_MCP_BRIDGE_PASSWORD": "", "MAIL_MCP_BRIDGE_PASSWORD_FILE": "/nonexistent/pass"},
+		"missing draft secret":     {"MAIL_MCP_DRAFT_SECRET": ""},
+		"short draft secret":       {"MAIL_MCP_DRAFT_SECRET": "draft-secret-canary"},
 	}
 	for name, overrides := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -131,11 +136,24 @@ func TestLoadRejectsUnsafeOrIncompleteConfiguration(t *testing.T) {
 			if err == nil {
 				t.Fatal("configuration accepted")
 			}
-			for _, secret := range []string{token, password} {
+			for _, secret := range []string{token, password, draftSecret, "draft-secret-canary"} {
 				if strings.Contains(err.Error(), secret) {
 					t.Errorf("error %q reveals a secret", err)
 				}
 			}
 		})
+	}
+}
+
+func TestLoadReadsTheDraftSecretFromAFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "draft")
+	os.WriteFile(path, []byte(draftSecret+"\n"), 0o600)
+
+	cfg, err := config.Load(env(map[string]string{"MAIL_MCP_DRAFT_SECRET": "", "MAIL_MCP_DRAFT_SECRET_FILE": path}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DraftSecret != draftSecret {
+		t.Error("draft secret from file not loaded")
 	}
 }
