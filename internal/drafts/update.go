@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/emersion/go-message/mail"
 
@@ -40,7 +42,7 @@ type Update struct {
 // newest version and finishes the job. Updates run one at a time.
 func (s *Service) Update(ctx context.Context, req Update) (Draft, error) {
 	marker, err := s.codec.Verify(req.ID)
-	if err != nil {
+	if err != nil || marker.ID != strings.TrimSpace(req.ID) {
 		return Draft{}, ErrNotServerDraft
 	}
 	if marker.Kind == Reply && (req.To != nil || req.Cc != nil || req.Bcc != nil || req.Subject != "") {
@@ -57,6 +59,11 @@ func (s *Service) Update(ctx context.Context, req Update) (Draft, error) {
 		return Draft{}, ErrNotFound
 	}
 	cur := versions[len(versions)-1]
+	// Several versions are left by a failed cleanup. Each may be moved to Trash only while it
+	// is exactly what the server wrote; an owner's edit to any of them stops the update.
+	if len(versions) > 1 && slices.ContainsFunc(versions, func(v Draft) bool { return !v.Intact }) {
+		return Draft{}, ErrConflict
+	}
 
 	env, err := newEnvelope(&mail.Address{Address: cur.From},
 		keep(req.To, cur.To), keep(req.Cc, cur.Cc), keep(req.Bcc, cur.Bcc), cmp.Or(req.Subject, cur.Subject))

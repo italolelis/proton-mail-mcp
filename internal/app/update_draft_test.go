@@ -360,3 +360,34 @@ func TestUpdateDraftTrashesNothingWhenDraftsWasRenumberedBeforeCleanup(t *testin
 		t.Errorf("Drafts bodies after the repeat = %q, want %q", bodies, want)
 	}
 }
+
+func TestUpdateDraftRefusesWhenAnotherVersionWasEditedByTheOwner(t *testing.T) {
+	h := testkit.Start(t)
+	old := createDraft(t, h)
+	h.IMAP.RefuseMoves(true)
+	h.Call(t, h.Connect(t), "update_draft", map[string]any{"draft_id": old.DraftID, "body": "Revised.\n"})
+	h.IMAP.RefuseMoves(false)
+	// The failed cleanup left two versions. The owner then edits the older one in Proton Mail,
+	// which saves the edit as an item that still carries the marker.
+	first := h.IMAP.Messages(t, "Drafts")[0]
+	edited := strings.Replace(string(first.Raw), "the numbers are attached.", "OWNER EDIT: numbers attached.", 1)
+	if edited == string(first.Raw) {
+		t.Fatal("test setup: could not edit the stored draft body")
+	}
+	h.IMAP.Append("Drafts", edited, []imap.Flag{imap.FlagDraft}, day(4))
+
+	res := h.Call(t, h.Connect(t), "update_draft", map[string]any{"draft_id": old.DraftID, "body": "Agent revision.\n"})
+	if !res.IsError || !strings.Contains(testkit.Text(res), "edited outside this server") {
+		t.Fatalf("result = %v %q, want a conflict naming the outside edit", res.IsError, testkit.Text(res))
+	}
+	if recs := toolCalls(t, h); recs[len(recs)-1]["outcome"] != "conflict" {
+		t.Errorf("audit = %v, want conflict", recs[len(recs)-1])
+	}
+	drafts := h.IMAP.Messages(t, "Drafts")
+	if len(drafts) != 3 || !strings.Contains(drafts[2].Body(t), "OWNER EDIT") {
+		t.Errorf("Drafts holds %d items, want both versions and the owner's edit untouched", len(drafts))
+	}
+	if n := len(h.IMAP.Messages(t, "Trash")); n != 0 {
+		t.Errorf("%d items in Trash, want none", n)
+	}
+}

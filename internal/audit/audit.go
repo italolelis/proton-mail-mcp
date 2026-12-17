@@ -30,6 +30,7 @@ const (
 	NotFound           Outcome = "not_found"
 	Forbidden          Outcome = "forbidden"
 	Partial            Outcome = "partial"
+	Conflict           Outcome = "conflict"
 	BackendUnavailable Outcome = "backend_unavailable"
 	BackendError       Outcome = "backend_error"
 	InternalError      Outcome = "internal_error"

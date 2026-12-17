@@ -26,9 +26,13 @@ type StoredDraft struct {
 	UIDValidity uint32
 	// Flags are the item's IMAP flags, such as `\Draft`.
 	Flags []string
-	// Header is the item's raw RFC 5322 header block.
-	Header []byte
+	// Message is the item's raw RFC 5322 message, cut after MaxStoredDraftBytes.
+	Message []byte
 }
+
+// MaxStoredDraftBytes bounds how much of one item in DraftsMailbox FindDrafts reads. A Server
+// draft is far smaller; an item cut at the bound cannot match its content stamp.
+const MaxStoredDraftBytes = 1 << 20
 
 // ErrRenumbered means a mailbox's UIDVALIDITY changed since its UIDs were read, so they may name
 // other messages now. Nothing was changed.
@@ -49,7 +53,8 @@ type DraftStore interface {
 	// AppendDraft saves raw (an RFC 5322 message with CRLF line endings) in DraftsMailbox as
 	// an unsent draft.
 	AppendDraft(ctx context.Context, raw []byte) error
-	// FindDrafts returns the items in DraftsMailbox whose Message-ID header contains fragment.
+	// FindDrafts returns the items in DraftsMailbox whose Message-ID header contains fragment,
+	// each read up to MaxStoredDraftBytes.
 	FindDrafts(ctx context.Context, fragment string) ([]StoredDraft, error)
 	// TrashDrafts moves the selected items from DraftsMailbox to TrashMailbox. It re-checks the
 	// selection on the connection that moves them: if DraftsMailbox's UIDVALIDITY changed it

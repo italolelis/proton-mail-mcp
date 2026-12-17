@@ -30,8 +30,8 @@ func (c *Client) AppendDraft(ctx context.Context, raw []byte) error {
 	})
 }
 
-// FindDrafts searches Drafts by Message-ID header and fetches the matches' headers and flags
-// with BODY.PEEK, so read state is untouched.
+// FindDrafts searches Drafts by Message-ID header and fetches the matches' flags and messages,
+// up to mailbox.MaxStoredDraftBytes, with BODY.PEEK, so read state is untouched.
 func (c *Client) FindDrafts(ctx context.Context, fragment string) ([]mailbox.StoredDraft, error) {
 	var out []mailbox.StoredDraft
 	err := c.do(ctx, func(conn *imapclient.Client) error {
@@ -46,7 +46,7 @@ func (c *Client) FindDrafts(ctx context.Context, fragment string) ([]mailbox.Sto
 		if len(uids) == 0 {
 			return nil
 		}
-		section := &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, Peek: true}
+		section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: mailbox.MaxStoredDraftBytes}}
 		msgs, err := conn.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{
 			UID: true, Flags: true, BodySection: []*imap.FetchItemBodySection{section},
 		}).Collect()
@@ -54,7 +54,7 @@ func (c *Client) FindDrafts(ctx context.Context, fragment string) ([]mailbox.Sto
 			return err
 		}
 		for _, m := range msgs {
-			d := mailbox.StoredDraft{UID: uint32(m.UID), UIDValidity: sel.UIDValidity, Header: m.FindBodySection(section)}
+			d := mailbox.StoredDraft{UID: uint32(m.UID), UIDValidity: sel.UIDValidity, Message: m.FindBodySection(section)}
 			for _, f := range m.Flags {
 				d.Flags = append(d.Flags, string(f))
 			}

@@ -50,6 +50,7 @@ func (s *Service) write(ctx context.Context, marker Marker, env envelope, body s
 	if err := checkBody(body); err != nil {
 		return Draft{}, err
 	}
+	marker.Stamp = s.codec.stamp(marker.ID, env, body)
 	raw, err := buildMIME(marker.MessageID(domainOf(s.identities.Primary)), env, body)
 	if err != nil {
 		return Draft{}, invalid("draft could not be encoded")

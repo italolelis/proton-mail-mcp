@@ -188,8 +188,8 @@ func TestBridgeNewDraftOwnershipAfterRestartAndReplacement(t *testing.T) {
 	}
 	hdr := header(t, stored[0])
 	mid, _ := hdr.MessageID()
-	t.Logf("observed: Message-Id kept marker=%v flags=%v", strings.HasPrefix(mid, d.DraftID+"@"), stored[0].Flags)
-	if !strings.HasPrefix(mid, d.DraftID+"@") || !hasFlag(stored[0], imap.FlagDraft) {
+	t.Logf("observed: Message-Id kept marker=%v flags=%v", strings.HasPrefix(mid, d.DraftID+"."), stored[0].Flags)
+	if !strings.HasPrefix(mid, d.DraftID+".") || !hasFlag(stored[0], imap.FlagDraft) {
 		t.Errorf("stored draft Message-Id %q flags %v", mid, stored[0].Flags)
 	}
 	if len(fetchByMessageID(t, c, "Sent", d.DraftID)) != 0 {

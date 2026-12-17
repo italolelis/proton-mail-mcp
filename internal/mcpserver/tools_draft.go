@@ -89,6 +89,9 @@ func draftError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.Forbidden, "draft_id is not a draft this server created")
 	case errors.Is(err, drafts.ErrNotFound):
 		return toolError(ctx, audit.NotFound, drafts.ErrNotFound.Error())
+	case errors.Is(err, drafts.ErrConflict):
+		return toolError(ctx, audit.Conflict, drafts.ErrConflict.Error()+
+			"; ask the owner to keep one version in Drafts and move the others to Trash, then retry")
 	case errors.Is(err, drafts.ErrAmbiguous):
 		return toolError(ctx, audit.BackendError, drafts.ErrAmbiguous.Error())
 	case errors.Is(err, drafts.ErrReplacementRejected):

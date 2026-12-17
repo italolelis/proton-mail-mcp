@@ -167,6 +167,24 @@ To confirm on a running deployment:
 
 The owner sends a draft, if at all, from Proton Mail after reviewing it.
 
+## Replacing Server drafts
+
+`update_draft` saves and verifies the revision first, then moves the older version to Trash. If that move fails,
+Drafts holds two versions with the same draft ID until a repeat of the update finishes the cleanup. Because the owner
+may edit one of those versions in Proton Mail meanwhile, the server only moves a version to Trash when it can prove
+the version is still exactly what the server wrote:
+
+- Each version's Message-ID carries, after the draft ID, a stamp: an HMAC (keyed with `MAIL_MCP_DRAFT_SECRET`) over
+  the draft ID and the version's sender, recipients, subject and body, normalised so Bridge's round trip does not
+  change it (lower-case sorted addresses, collapsed subject spaces, LF line endings, no trailing spaces).
+- When Drafts holds one version, the update replaces it as before.
+- When Drafts holds several versions, the update goes ahead only if every one still matches its stamp. Otherwise it
+  fails with `conflict`, writes nothing and moves nothing; the owner keeps the version they want, moves the others to
+  Trash, and the agent retries.
+
+A draft saved before stamps existed has none, so it can still be replaced while it has one version, but a
+failed cleanup on it needs the owner to tidy Drafts by hand.
+
 ## Reply drafts through stock Bridge
 
 Bridge forwards only the subject, recipients, body and Message-ID of an appended draft. It drops `In-Reply-To` and
