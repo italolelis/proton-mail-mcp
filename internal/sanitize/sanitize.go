@@ -1,7 +1,7 @@
 // Package sanitize renders untrusted email into bounded plain text for an agent.
 //
-// HTML becomes plain text; a link becomes `[link: host]`, so neither its path and query (which
-// may carry tokens) nor its text reaches the agent; images and scripts are dropped. Bare URLs
+// HTML becomes plain text; a link keeps its visible text followed by `[link: host]`, so its
+// path and query (which may carry tokens) never reach the agent; images and scripts are dropped. Bare URLs
 // in plain text are rewritten the same way. Each rendered body is capped at MaxRunes.
 // Attachments are reported as metadata only. Everything returned is still untrusted data.
 package sanitize

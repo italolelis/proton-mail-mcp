@@ -266,22 +266,25 @@ func readOnly(t *testing.T, h *testkit.Harness, m msg) threadMessage {
 	return got.Messages[0]
 }
 
-func TestHTMLBodyBecomesPlainTextWithLinkDomainsOnly(t *testing.T) {
+func TestHTMLBodyBecomesPlainTextWithLinkTextAndDomainOnly(t *testing.T) {
 	h := testkit.Start(t)
 	m := readOnly(t, h, msg{
 		id: "<html-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Reset",
 		date: rfcDate(1), contentType: "text/html; charset=utf-8",
 		body: `<html><head><title>T</title><style>p{color:red}</style></head><body>` +
 			`<p>Hi &amp; welcome</p><p>Click <a href="https://Evil.example.com/reset?token=SECRET123">here to reset</a> now.</p>` +
+			`<p>Or open <a href="https://evil.example.com/x">https://evil.example.com/raw?token=TEXT456</a>.</p>` +
 			`<img src="https://tracker.example.net/pixel.gif" alt="ALT-TEXT"><script>alert("SCRIPT")</script><div>Bye</div></body></html>`,
 	})
 
-	for _, want := range []string{"Hi & welcome", "[link: evil.example.com]", "Bye"} {
+	for _, want := range []string{
+		"Hi & welcome", "Click here to reset [link: evil.example.com] now.", "Or open [link: evil.example.com]", "Bye",
+	} {
 		if !strings.Contains(m.Body, want) {
 			t.Errorf("body %q does not contain %q", m.Body, want)
 		}
 	}
-	for _, leak := range []string{"SECRET123", "/reset", "here to reset", "tracker.example.net", "ALT-TEXT", "SCRIPT", "color:red", "<p>"} {
+	for _, leak := range []string{"SECRET123", "TEXT456", "/reset", "/raw", "tracker.example.net", "ALT-TEXT", "SCRIPT", "color:red", "<p>"} {
 		if strings.Contains(m.Body, leak) {
 			t.Errorf("body %q leaks %q", m.Body, leak)
 		}

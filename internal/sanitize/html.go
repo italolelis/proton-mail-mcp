@@ -8,24 +8,34 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-// HTMLToText renders HTML as plain text. A link becomes `[link: host]` (its text, path and
-// query are dropped; a link without a web host leaves nothing), images, scripts, styles and
-// the head are dropped, and block elements break lines.
+// HTMLToText renders HTML as plain text. A link keeps its visible text followed by
+// `[link: host]`; its href, path and query are dropped, link text that is itself a URL is
+// reduced to the marker, and a link without a web host keeps only its text. Images, scripts,
+// styles and the head are dropped, and block elements break lines.
 func HTMLToText(src string) string {
 	z := html.NewTokenizer(strings.NewReader(src))
 	var b strings.Builder
 	skip := 0   // depth inside elements whose content is never shown
 	inLink := 0 // depth inside <a>
 	var href string
+	var linkText strings.Builder
 
 	newline := func() { b.WriteString("\n") }
 	for {
 		tt := z.Next()
 		switch tt {
 		case html.ErrorToken:
+			if inLink > 0 && skip == 0 {
+				// An <a> left open at the end still shows its text and marker.
+				b.WriteString(linkWithText(linkText.String(), href))
+			}
 			return cleanText(collapseSpaces(b.String()))
 		case html.TextToken:
-			if skip == 0 && inLink == 0 {
+			switch {
+			case skip > 0:
+			case inLink > 0:
+				linkText.Write(z.Text())
+			default:
 				b.Write(z.Text())
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
@@ -42,6 +52,7 @@ func HTMLToText(src string) string {
 				}
 				if inLink == 0 {
 					href = ""
+					linkText.Reset()
 					for hasAttr {
 						var k, v []byte
 						k, v, hasAttr = z.TagAttr()
@@ -68,9 +79,7 @@ func HTMLToText(src string) string {
 				if inLink > 0 {
 					inLink--
 					if inLink == 0 && skip == 0 {
-						if m := linkMarker(href); m != "" {
-							b.WriteString(" " + m + " ")
-						}
+						b.WriteString(linkWithText(linkText.String(), href))
 					}
 				}
 			case atom.P, atom.Div, atom.Tr, atom.Li, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6,
@@ -79,6 +88,16 @@ func HTMLToText(src string) string {
 			}
 		}
 	}
+}
+
+// linkWithText is a link's visible text followed by its marker. Text that is only a URL is
+// dropped, because the marker already says where it goes and the URL may carry a token.
+func linkWithText(text, href string) string {
+	text = strings.TrimSpace(text)
+	if bareURL.FindString(text) == text {
+		text = ""
+	}
+	return " " + strings.TrimSpace(text+" "+linkMarker(href)) + " "
 }
 
 // linkMarker is `[link: host]` for a web URL, or "" when it has no host.

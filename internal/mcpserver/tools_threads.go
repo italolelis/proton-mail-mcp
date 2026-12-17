@@ -74,7 +74,7 @@ type threadMessageOut struct {
 	Subject       string                `json:"subject"`
 	Date          time.Time             `json:"date"`
 	Unread        bool                  `json:"unread"`
-	Body          string                `json:"body" jsonschema:"plain-text body; links shown as [link: domain]"`
+	Body          string                `json:"body" jsonschema:"plain-text body; a link shows as its text and [link: domain]"`
 	BodyTruncated bool                  `json:"body_truncated"`
 	Attachments   []threadAttachmentOut `json:"attachments" jsonschema:"attachment metadata; content is never returned"`
 }
@@ -131,8 +131,8 @@ func registerThreads(ts *toolset) {
 
 	addTool(ts, &mcp.Tool{
 		Name: "read_thread",
-		Description: "Read every message of a Thread, oldest first, as plain text. HTML is converted, links " +
-			"show only their domain, inline images are omitted, each body is capped at about 20,000 " +
+		Description: "Read every message of a Thread, oldest first, as plain text. HTML is converted, links keep " +
+			"their text and show only their domain, inline images are omitted, each body is capped at about 20,000 " +
 			"characters and attachments are listed as metadata. Unread messages stay unread.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
