@@ -90,7 +90,7 @@ func TestLabelThreadLabelsEveryMessageAndKeepsFoldersAndLabels(t *testing.T) {
 	got := labelThread(t, h, h.Connect(t), id, "Triage: Waiting")
 
 	if got.ThreadID != id || got.Label != "Triage: Waiting" || got.Messages != 3 || got.NewlyLabeled != 3 || got.AlreadyLabeled != 0 {
-		t.Errorf("result = %+v, want 3 messages newly labelled", got)
+		t.Errorf("result = %+v, want 3 messages newly labeled", got)
 	}
 	want := []string{"<answer-3@sender.test>", "<plan-1@sender.test>", "<reply-2@example.test>"}
 	if ids := messageIDs(t, h, "Labels/Triage: Waiting"); !slices.Equal(ids, want) {
@@ -122,10 +122,10 @@ func TestLabelThreadIsIdempotent(t *testing.T) {
 	again := labelThread(t, h, h.Connect(t), id, "Triage: Reply")
 
 	if first.NewlyLabeled != 2 || first.AlreadyLabeled != 1 {
-		t.Errorf("first call = %+v, want 2 newly labelled and the seeded 1 already labelled", first)
+		t.Errorf("first call = %+v, want 2 newly labeled and the seeded 1 already labeled", first)
 	}
 	if again.NewlyLabeled != 0 || again.AlreadyLabeled != 3 {
-		t.Errorf("repeated call = %+v, want nothing newly labelled", again)
+		t.Errorf("repeated call = %+v, want nothing newly labeled", again)
 	}
 	want := []string{"<answer-3@sender.test>", "<plan-1@sender.test>", "<reply-2@example.test>"}
 	if ids := messageIDs(t, h, "Labels/Triage: Reply"); !slices.Equal(ids, want) {
@@ -159,7 +159,7 @@ func TestLabelThreadReportsPartialProgressAndRetryFinishes(t *testing.T) {
 	h.IMAP.ClearCopyFailures()
 	got := labelThread(t, h, cs, id, "Triage: FYI")
 	if got.NewlyLabeled != 2 || got.AlreadyLabeled != 1 {
-		t.Errorf("retry = %+v, want the 2 missing messages labelled", got)
+		t.Errorf("retry = %+v, want the 2 missing messages labeled", got)
 	}
 	want := []string{"<answer-3@sender.test>", "<plan-1@sender.test>", "<reply-2@example.test>"}
 	if ids := messageIDs(t, h, "Labels/Triage: FYI"); !slices.Equal(ids, want) {
@@ -258,7 +258,7 @@ func TestStartupEnsuresTriageLabelsAndARestartPreservesThem(t *testing.T) {
 		t.Fatalf("triage_labels after startup = %v, want %v", st.TriageLabels, mailboxTriageLabels)
 	}
 
-	// Mail the owner already filed and labelled, one message carrying a Triage label.
+	// Mail the owner already filed and labeled, one message carrying a Triage label.
 	h.IMAP.CreateMailbox("Labels/Personal")
 	h.IMAP.CreateMailbox("Folders/Work")
 	original := msg{id: "<p-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress,
@@ -307,7 +307,7 @@ func TestLabelThreadCreatesALabelThatStartupCouldNotEnsure(t *testing.T) {
 	got := labelThread(t, h, h.Connect(t), id, "Triage: Seen")
 
 	if got.NewlyLabeled != 3 {
-		t.Errorf("result = %+v, want 3 messages newly labelled", got)
+		t.Errorf("result = %+v, want 3 messages newly labeled", got)
 	}
 	if st := status(t, h); !slices.Contains(st.TriageLabels, "Triage: Seen") {
 		t.Errorf("triage_labels = %v, want Triage: Seen created", st.TriageLabels)
@@ -354,7 +354,7 @@ func TestLabelThreadAuditRecordsAreRedacted(t *testing.T) {
 		}
 	}
 	if !strings.Contains(log, id) {
-		t.Error("audit log does not record the opaque thread_id of the labelled Thread")
+		t.Error("audit log does not record the opaque thread_id of the labeled Thread")
 	}
 }
 

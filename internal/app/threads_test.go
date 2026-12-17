@@ -144,7 +144,7 @@ func TestListedThreadCanBeReadInAnotherSession(t *testing.T) {
 	}
 }
 
-// seedExchange stores a three-message exchange: a received original (also labelled and copied
+// seedExchange stores a three-message exchange: a received original (also labeled and copied
 // to a folder, as Bridge shows one message in several mailboxes), the owner's reply in Sent,
 // and a received answer. It also stores an unrelated message. It returns the UID of the
 // unread answer in INBOX.

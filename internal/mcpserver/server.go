@@ -18,12 +18,13 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/config"
 	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
+	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
 // Version is reported to MCP clients.
 const Version = "0.1.0"
 
-// Deps are what tools need. Later tickets add fields at the end.
+// Deps are what tools need.
 type Deps struct {
 	Config  config.Config
 	Mailbox *imapbridge.Client
@@ -35,9 +36,10 @@ type Deps struct {
 // New builds the MCP server with every tool registered.
 func New(deps Deps) *mcp.Server {
 	ts := &toolset{
-		srv:   mcp.NewServer(&mcp.Implementation{Name: "mail-mcp", Version: Version}, nil),
-		deps:  deps,
-		names: map[string]bool{},
+		srv:     mcp.NewServer(&mcp.Implementation{Name: "mail-mcp", Version: Version}, nil),
+		deps:    deps,
+		threads: threads.New(deps.Mailbox, deps.Config.AllowedAddresses),
+		names:   map[string]bool{},
 	}
 
 	registerStatus(ts)
@@ -61,9 +63,11 @@ func Handler(deps Deps) http.Handler {
 
 // toolset is what a register function adds its tool to.
 type toolset struct {
-	srv   *mcp.Server
-	deps  Deps
-	names map[string]bool
+	srv  *mcp.Server
+	deps Deps
+	// threads finds Threads for every tool that reads or acts on one.
+	threads *threads.Service
+	names   map[string]bool
 }
 
 // addTool registers a typed tool and makes its name known to the audit log.

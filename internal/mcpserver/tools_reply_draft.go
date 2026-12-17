@@ -6,7 +6,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
-	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
 type saveReplyDraftIn struct {
@@ -17,7 +16,6 @@ type saveReplyDraftIn struct {
 
 func registerSaveReplyDraft(ts *toolset) {
 	svc := draftService(ts.deps)
-	found := threads.New(ts.deps.Mailbox, ts.deps.Config.AllowedAddresses)
 	addTool(ts, &mcp.Tool{
 		Name: "save_reply_draft",
 		Description: "Save an unsent Reply draft to a Thread in Drafts for the owner to review. It is never sent. " +
@@ -26,7 +24,7 @@ func registerSaveReplyDraft(ts *toolset) {
 			"Thread's other participants as CC, never the owner's addresses. Each call counts toward the hourly " +
 			"draft write limit. Proton Mail may show the draft apart from the original conversation.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveReplyDraftIn) (*mcp.CallToolResult, draftOut, error) {
-		t, err := found.Find(ctx, in.ThreadID)
+		t, err := ts.threads.Find(ctx, in.ThreadID)
 		if err != nil {
 			return nil, draftOut{}, mailboxError(ctx, err)
 		}

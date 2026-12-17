@@ -87,7 +87,7 @@ type readThreadOut struct {
 }
 
 func registerThreads(ts *toolset) {
-	svc := threads.New(ts.deps.Mailbox, ts.deps.Config.AllowedAddresses)
+	svc := ts.threads
 
 	addTool(ts, &mcp.Tool{
 		Name: "list_threads",

@@ -26,7 +26,7 @@ var ErrNotTriageLabel = errors.New("label must be one of: " + strings.Join(mailb
 var ErrLimit = errors.New("hourly Thread label limit reached; try again later")
 
 // PartialError means some of the Thread's messages carry the label and the rest could not be
-// labelled. Calling Apply again finishes the job. Its text is safe to show an agent.
+// labeled. Calling Apply again finishes the job. Its text is safe to show an agent.
 type PartialError struct {
 	// Labeled is how many messages carry the label, Total how many the Thread has.
 	Labeled, Total int
@@ -35,7 +35,7 @@ type PartialError struct {
 }
 
 func (e *PartialError) Error() string {
-	return fmt.Sprintf("labelled %d of %d messages before the mailbox refused a change; retry label_thread to finish",
+	return fmt.Sprintf("labeled %d of %d messages before the mailbox refused a change; retry label_thread to finish",
 		e.Labeled, e.Total)
 }
 
@@ -131,13 +131,13 @@ func hasLabel(m threads.Message, label string) bool {
 
 // sources orders m's copies with folder copies before label copies.
 func sources(m threads.Message) []mailbox.Location {
-	var folders, labelled []mailbox.Location
+	var folders, labeled []mailbox.Location
 	for _, l := range m.Locations {
 		if strings.HasPrefix(l.Folder, mailbox.LabelsPrefix) {
-			labelled = append(labelled, l)
+			labeled = append(labeled, l)
 		} else {
 			folders = append(folders, l)
 		}
 	}
-	return append(folders, labelled...)
+	return append(folders, labeled...)
 }
