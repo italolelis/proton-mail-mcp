@@ -87,6 +87,12 @@ func draftError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.NotFound, drafts.ErrNotFound.Error())
 	case errors.Is(err, drafts.ErrAmbiguous):
 		return toolError(ctx, audit.BackendError, drafts.ErrAmbiguous.Error())
+	case errors.Is(err, drafts.ErrReplacementRejected):
+		return toolError(ctx, audit.BackendError, drafts.ErrReplacementRejected.Error()+"; retrying is safe")
+	case errors.Is(err, drafts.ErrReplacementStuck):
+		return toolError(ctx, audit.BackendError, drafts.ErrReplacementStuck.Error()+"; check Drafts before retrying")
+	case errors.Is(err, drafts.ErrCleanup):
+		return toolError(ctx, audit.BackendError, drafts.ErrCleanup.Error()+"; repeat update_draft with the same draft_id to finish")
 	case errors.Is(err, drafts.ErrNotVerified):
 		return toolError(ctx, audit.BackendError, drafts.ErrNotVerified.Error()+"; check Drafts before retrying")
 	case errors.Is(err, mailbox.ErrUnavailable), errors.Is(err, mailbox.ErrAuth):
