@@ -228,7 +228,7 @@ func TestLabelApplicationLimitDefaultsTo100PerHour(t *testing.T) {
 		mid := fmt.Sprintf("<lone-%d@sender.test>", i)
 		h.IMAP.Append("INBOX", msg{id: mid, from: "ann@sender.test", to: testkit.PrimaryAddress,
 			subject: "Lone", date: rfcDate(1), body: "x\n"}.raw(), seen(), day(1))
-		ids = append(ids, threadIDOf(mid))
+		ids = append(ids, loneThreadID(mid))
 	}
 
 	for i, id := range ids[:100] {
@@ -242,8 +242,8 @@ func TestLabelApplicationLimitDefaultsTo100PerHour(t *testing.T) {
 	}
 }
 
-// threadIDOf is the Thread ID of a lone message with Message-ID mid, as list_threads issues it.
-func threadIDOf(mid string) string {
+// loneThreadID is the Thread ID of a lone message with Message-ID mid, as list_threads issues it.
+func loneThreadID(mid string) string {
 	return threads.EncodeID(threads.Ref{Kind: threads.RootMessageID, Value: strings.Trim(mid, "<>")})
 }
 
@@ -319,7 +319,7 @@ func TestLabelThreadAuditRecordsAreRedacted(t *testing.T) {
 
 	labelThread(t, h, cs, id, "Triage: Reply")
 	h.Call(t, cs, "label_thread", map[string]any{"thread_id": "not-an-id", "label": "Triage: FYI"})
-	h.Call(t, cs, "label_thread", map[string]any{"thread_id": threadIDOf("<missing@nowhere.test>"), "label": "Triage: FYI"})
+	h.Call(t, cs, "label_thread", map[string]any{"thread_id": loneThreadID("<missing@nowhere.test>"), "label": "Triage: FYI"})
 	h.Call(t, cs, "label_thread", map[string]any{"thread_id": id, "label": "Secret Project"})
 	h.IMAP.Down()
 	down := h.Call(t, cs, "label_thread", map[string]any{"thread_id": id, "label": "Triage: FYI"})

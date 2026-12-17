@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"strings"
 	"testing"
@@ -13,24 +12,11 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"github.com/italolelis/proton-mail-mcp/internal/config"
-	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
 	"github.com/italolelis/proton-mail-mcp/internal/labels"
 	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
-
-func bridgeClient(t *testing.T, cfg config.Config) *imapbridge.Client {
-	t.Helper()
-	c := imapbridge.New(imapbridge.Options{
-		Addr: cfg.Bridge.Addr, Username: cfg.Bridge.Username, Password: cfg.Bridge.Password,
-		TLSConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // loopback Bridge
-		Timeout:   time.Minute,
-	})
-	t.Cleanup(func() { _ = c.Close() })
-	return c
-}
 
 // TestBridgeLabellingKeepsFoldersAndExistingLabels is the disposable-mailbox check ticket #5
 // asks for: a message in INBOX that already carries a custom label gets a Triage label through
