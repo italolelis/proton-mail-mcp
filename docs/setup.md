@@ -5,7 +5,10 @@ loopback ([ADR 0001](adr/0001-proton-api-not-bridge.md): Bridge handles Proton s
 decryption; the Mail server holds only Bridge's IMAP credentials). Agents reach it over MCP (streamable HTTP) with a
 bearer token.
 
-This first slice serves one tool, `mailbox_status`, and the `/healthz` endpoint.
+It serves seven tools and nothing else: `mailbox_status`, `list_threads`, `read_thread`, `label_thread`
+(the four fixed Triage labels, add-only), `create_draft`, `save_reply_draft` and `update_draft`. No tool sends, deletes,
+moves or unlabels mail; the only route to Trash is `update_draft` replacing an older version of a Server draft. A test
+(`TestAuthenticatedClientDiscoversExactlyTheSevenReleaseTools`) pins the registry to exactly these seven.
 
 ## Prerequisites
 
@@ -16,11 +19,34 @@ This first slice serves one tool, `mailbox_status`, and the `/healthz` endpoint.
   shown by `bridge --cli` → `info` or in the Bridge app. This is not the Proton password. Treat it as a secret.
 - **Address mode**: use combined mode (Bridge's default) so one IMAP login sees the whole mailbox. In split mode
   each address is a separate IMAP account and the Mail server sees only the login address's mail.
-- **The owner's addresses**: Bridge IMAP has no command that lists the account's addresses, so the operator
-  supplies the primary address and the other addresses drafts may be sent from.
+- **The trusted sender set**: Bridge IMAP has no command that lists the account's addresses, so the operator
+  supplies the primary address (`MAIL_MCP_PRIMARY_ADDRESS`) and the other addresses drafts may be sent from
+  (`MAIL_MCP_ALLOWED_ADDRESSES`). Together they are the owner's identities: `create_draft` accepts only these as
+  `from`, a Reply draft is sent from whichever of them the incoming message was addressed to, and reply-all never
+  copies them. List every address of the account that should be usable; leave out any that should not.
 - **A bearer token** of at least 32 characters, for example `openssl rand -hex 32`. Agents get this token and
   nothing else.
-- Go 1.27 to build (`mise install` reads `mise.toml`): `go build -o mail-mcp ./cmd/mail-mcp`.
+- Go 1.27 to build (`mise install` reads `mise.toml`).
+
+## Build and package
+
+The release targets are linux/amd64 and linux/arm64, as static binaries with no cgo:
+
+```sh
+mise run build   # dist/mail-mcp-linux-amd64 and dist/mail-mcp-linux-arm64
+```
+
+which is, per architecture,
+`CGO_ENABLED=0 GOOS=linux GOARCH=<arch> go build -trimpath -ldflags='-s -w' -o dist/mail-mcp-linux-<arch> ./cmd/mail-mcp`.
+
+The `Dockerfile` builds the same binary onto `gcr.io/distroless/static-debian12:nonroot` (no shell, user
+`nonroot`), for both platforms:
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 -t mail-mcp .
+```
+
+The binary needs no writable filesystem, no state directory and no outbound network beyond Bridge on loopback.
 
 ## Configuration
 
@@ -42,6 +68,47 @@ This first slice serves one tool, `mailbox_status`, and the `/healthz` endpoint.
 `mail-mcp` writes one JSON audit record per tool call to stdout (tool, Thread ID when there is one, outcome,
 duration) and a `request_rejected` record for each request without a valid token. Records never contain message
 content, addresses, tokens or credentials. Operational logs go to stderr.
+
+Every secret (`MAIL_MCP_TOKEN`, `MAIL_MCP_BRIDGE_PASSWORD`, `MAIL_MCP_DRAFT_SECRET`) can come from a file named by
+the `_FILE` variant instead of the environment. Prefer the files: mount them read-only, readable only by the
+server's user, and keep them out of images, shell history and process listings.
+
+The hourly quotas count per mailbox, across every MCP session, in memory: a restart resets them. Lower
+`MAIL_MCP_DRAFT_WRITES_PER_HOUR` and `MAIL_MCP_LABEL_APPLICATIONS_PER_HOUR` for a new or untrusted agent; a call over
+budget fails with a limit error and changes nothing.
+
+## Starting it
+
+```sh
+MAIL_MCP_TOKEN_FILE=/run/secrets/mail-mcp-token \
+MAIL_MCP_BRIDGE_USERNAME=owner@example.com \
+MAIL_MCP_BRIDGE_PASSWORD_FILE=/run/secrets/bridge-imap-password \
+MAIL_MCP_PRIMARY_ADDRESS=owner@example.com \
+MAIL_MCP_ALLOWED_ADDRESSES=alias@example.com \
+MAIL_MCP_DRAFT_SECRET_FILE=/run/secrets/mail-mcp-draft-secret \
+./mail-mcp
+```
+
+On start the server:
+
+1. Validates the whole configuration and exits with status 1, naming every bad variable (never its value), if any
+   is missing or invalid, including a Bridge address that is not a loopback IP.
+2. Ensures the four Triage labels exist under `Labels/` in Bridge. If Bridge is not up yet it logs a warning to
+   stderr and carries on; `label_thread` creates a missing label when first used.
+3. Listens on `MAIL_MCP_LISTEN` and logs `mail-mcp listening`. It does not wait for Bridge: `/healthz` says when
+   the mailbox is usable.
+
+`SIGTERM` or `SIGINT` drains in-flight requests for up to 10 seconds and exits 0.
+
+## Connecting an agent
+
+Give the agent the MCP endpoint (`http://<host>:<port>/mcp`, streamable HTTP) and the bearer token, nothing else.
+The client sends `Authorization: Bearer <token>` on every request. A wrong or missing token gets `401` with
+`WWW-Authenticate: Bearer realm="mail-mcp"` and an audit record `request_rejected`; the server never reveals
+whether the token was close. To rotate the token, change the secret and restart; existing sessions end.
+
+The listener speaks plain HTTP. Keep it on loopback or a private network and put TLS in front of it (a reverse
+proxy or the platform's ingress) if an agent reaches it across hosts.
 
 ## Endpoints
 
@@ -73,8 +140,30 @@ Upstream session signals Bridge exposes over IMAP (from the Bridge v3.27.2 sourc
   timeouts.
 - **Bridge stopped or restarting.** TCP connection refused or reset; the Mail server reconnects on the next call.
 
+Recovery needs no action on the Mail server: it reconnects to Bridge on the next call, so `/healthz` returns to
+`200 ok` as soon as Bridge does. What to do per state:
+
+| `/healthz` | Operator action |
+|---|---|
+| `unreachable` | Start or restart Bridge; check it shares the server's network namespace and listens on `MAIL_MCP_BRIDGE_ADDR`. |
+| `auth_failed` | Open Bridge (`bridge --cli`, then `info`): sign the account back in if it was signed out, or update the Bridge password secret if Bridge regenerated it, then restart `mail-mcp`. |
+| `error` | Bridge is up but cannot list mailboxes, usually during its initial sync; wait, then check Bridge's logs. |
+
 So `ok` establishes that cached mail is readable. A successful read of cached mail cannot establish that Bridge
 is in sync with Proton or that writes will succeed; write failures surface on the write tools themselves.
+
+## Confirming saved drafts stay unsent
+
+`mail-mcp` has no send path: no SMTP client, no send tool, and Bridge only sends what arrives on its SMTP port.
+Drafts go to the Drafts mailbox through IMAP `APPEND` with the `\Draft` flag, and Bridge stores them as drafts.
+To confirm on a running deployment:
+
+1. Every draft tool returns `"unsent": true`; the audit log records the call without addresses or content.
+2. In Proton Mail (web or app) the draft is in **Drafts**, opens in the composer, and is absent from **Sent**.
+3. Over IMAP, the draft's copy in `Drafts` carries `\Draft` and no copy with its Message-ID is in `Sent`. The
+   integration suite checks exactly this for each draft it creates.
+
+The owner sends a draft, if at all, from Proton Mail after reviewing it.
 
 ## Reply drafts through stock Bridge
 
@@ -83,6 +172,70 @@ Bridge forwards only the subject, recipients, body and Message-ID of an appended
 draft after a restart from the signed Message-ID alone, so the dropped headers do not affect it.
 
 Where Proton Mail shows such a draft is **not yet observed**. To record it, run
-`TestBridgeKeepsAReplyDraftRecognisableAfterRestart` (see `test/integration`) against a disposable mailbox with
-`MAIL_MCP_IT_KEEP_REPLY_DRAFT=1`, open the draft it logs in the Proton Mail web app, note here whether it opens inside
-the original conversation or on its own, then delete it. Until then, assume it opens on its own.
+`TestBridgeReplyDraftRoundTripAfterRestart` (see below) against a disposable mailbox with
+`MAIL_MCP_IT_KEEP_REPLY_DRAFT=1`, open the kept `Re: mail-mcp it reply …` draft in the Proton Mail web app, note here whether it opens
+inside the original conversation or on its own, then delete the draft and its seeded message. Until then, assume it
+opens on its own.
+
+## Deployment contract
+
+What any deployment must provide; the homelab project applies it with its own manifests, which do not belong in this
+repository.
+
+- **Artifact**: the `mail-mcp` image (or a `dist/` binary) for linux/amd64 or linux/arm64. Entrypoint `/mail-mcp`,
+  no arguments, runs as a non-root user with a read-only root filesystem.
+- **Network**: Bridge's IMAP port is reachable from `mail-mcp` on a loopback IP. Run both in one network namespace
+  (one pod, or one host) and do not publish Bridge's ports. Set `MAIL_MCP_LISTEN` to the address agents reach
+  (inside a container, `0.0.0.0:8080`); expose only that port, only to agents, behind TLS if it leaves the host.
+- **Bridge**: one Bridge instance, signed in to the mailbox, in combined address mode, with its vault, keychain and
+  cache on a persistent volume owned by Bridge alone. `mail-mcp` needs none of Bridge's files.
+- **Secrets**, mounted as files and passed by `_FILE`: the bearer token (≥32 characters), the Bridge IMAP password,
+  and the draft secret (≥32 characters, never rotated casually: a new one orphans existing Server drafts).
+  Optionally Bridge's certificate for `MAIL_MCP_BRIDGE_CA_FILE`.
+- **Configuration**: `MAIL_MCP_BRIDGE_USERNAME`, `MAIL_MCP_PRIMARY_ADDRESS`, `MAIL_MCP_ALLOWED_ADDRESSES`, and the
+  quota overrides if the defaults (10 draft writes and 100 label applications per hour) do not fit.
+- **Probes**: `GET /healthz` on the listen port, no authentication. Use it for readiness and alerting, not for
+  liveness: a `503` means Bridge needs attention, and restarting `mail-mcp` will not fix it. For liveness, a TCP
+  check on the listen port is enough.
+- **Logs**: stdout carries the audit stream (one JSON object per line); stderr carries operational logs. Collect
+  both; neither holds message content, addresses or secrets.
+- **Shutdown**: `SIGTERM`, with a grace period of at least 10 seconds.
+- **Replicas**: one. Quotas are in memory per process, so more replicas would multiply the budgets.
+
+## Integration suite against Bridge
+
+`test/integration` is one opt-in suite that drives the server only through `/mcp` and `/healthz`, like an agent and
+a monitor, against a live Bridge. A direct IMAP session is used only to seed disposable messages, inspect what Bridge
+stored and clean up. Use a disposable mailbox: the suite appends test messages and drafts, and moves everything it
+creates to Trash at the end.
+
+```sh
+MAIL_MCP_BRIDGE_IT=1 MAIL_MCP_TOKEN=... MAIL_MCP_BRIDGE_USERNAME=... MAIL_MCP_BRIDGE_PASSWORD=... \
+MAIL_MCP_PRIMARY_ADDRESS=... MAIL_MCP_ALLOWED_ADDRESSES=... MAIL_MCP_DRAFT_SECRET=... \
+go test -tags integration ./test/integration/ -v
+```
+
+| Test | Covers |
+|---|---|
+| `TestBridgeStatusHealthAndAuthentication` | `/healthz` ok, `401` without a token, `mailbox_status` identities and the four Triage labels after startup; logs which allowed addresses have visible mail (address mode). |
+| `TestBridgeThreadsAcrossFoldersFilteringSafeReadsAndLabels` | A seeded INBOX message and Sent reply list and read as one Thread; subject, from, to, since and label filters; HTML link reduced to its domain; read state unchanged; `label_thread` add-only and idempotent, the message stays in INBOX. |
+| `TestBridgeNewDraftOwnershipAfterRestartAndReplacement` | `create_draft` stored unsent with `\Draft` and the marker intact, not in Sent; a second server process replaces it twice; Drafts holds the newest version, Trash the two older ones. |
+| `TestBridgeReplyDraftRoundTripAfterRestart` | `save_reply_draft` on a seeded message; a second process revises it as a Reply draft; logs which reply headers Bridge kept. |
+| `TestBridgeHealthAcrossAnOutage` | Only with `MAIL_MCP_IT_OBSERVE_HEALTH=3m`: polls `/healthz` while the operator stops, restarts or signs out Bridge, logs each transition and requires recovery to `ok`. |
+
+Without `MAIL_MCP_BRIDGE_IT=1` every live test skips, so routine `go test -tags integration ./...` needs no
+credentials; `TestSuiteSelfCheckAgainstTheIMAPFake` then runs the same scenarios against the in-process IMAP fake to
+prove the suite itself works (it says nothing about Bridge). Each live test logs its findings as `observed: …`
+lines.
+
+### Bridge behaviour observations
+
+None of these has been recorded against a live Bridge yet. Record each result here, with the Bridge version, after
+running the suite.
+
+| Behaviour | Status | How to observe |
+|---|---|---|
+| Address mode | **Pending.** Assumed: combined mode lets one login see every address's mail. | Run `TestBridgeStatusHealthAndAuthentication` with every alias in `MAIL_MCP_ALLOWED_ADDRESSES` and some mail to each. In combined mode each line reads `visible=true`; in split mode only the login address does. Repeat after switching Bridge to split mode to confirm the difference. |
+| Upstream session visibility | **Pending.** Expected from the Bridge v3.27.2 source (see above): a revoked session gives `auth_failed`; Proton offline keeps `ok`. | Run `TestBridgeHealthAcrossAnOutage` with `MAIL_MCP_IT_OBSERVE_HEALTH=5m`. During the window: stop and start Bridge (expect `unreachable` then `ok`); sign the account out in `bridge --cli` and back in (expect `auth_failed` then `ok`); cut the host's internet (expect `ok` throughout). |
+| Reply draft web placement | **Pending.** Assumed: it opens on its own, outside the conversation. | Run `TestBridgeReplyDraftRoundTripAfterRestart` with `MAIL_MCP_IT_KEEP_REPLY_DRAFT=1`, then open the kept draft in the Proton Mail web app (see "Reply drafts through stock Bridge"). |
+| Reply headers on append | **Pending.** Expected from the Bridge source: `In-Reply-To` and `References` dropped. | The reply test logs `reply headers kept In-Reply-To=… References=…`. |

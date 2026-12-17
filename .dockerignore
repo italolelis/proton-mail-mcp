@@ -1,0 +1,6 @@
+.git
+.claude
+dist
+docs
+test
+cmd/proton-api-prototype
