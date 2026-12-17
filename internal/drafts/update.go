@@ -1,9 +1,9 @@
 package drafts
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/emersion/go-message/mail"
 )
@@ -56,43 +56,13 @@ func (s *Service) Update(ctx context.Context, req Update) (Draft, error) {
 	}
 	cur := versions[len(versions)-1]
 
-	hd := header{
-		from: &mail.Address{Address: cur.From}, subject: cur.Subject,
-		inReplyTo: cur.InReplyTo, references: cur.References,
-	}
-	if hd.to, err = keepOr("to", req.To, cur.To, 1); err != nil {
-		return Draft{}, err
-	}
-	if hd.cc, err = keepOr("cc", req.Cc, cur.Cc, 0); err != nil {
-		return Draft{}, err
-	}
-	if hd.bcc, err = keepOr("bcc", req.Bcc, cur.Bcc, 0); err != nil {
-		return Draft{}, err
-	}
-	if len(hd.to)+len(hd.cc)+len(hd.bcc) > MaxRecipients {
-		return Draft{}, invalid("too many recipients")
-	}
-	if req.Subject != "" {
-		hd.subject = req.Subject
-	}
-	if err := checkSubject(hd.subject); err != nil {
-		return Draft{}, err
-	}
-	if err := checkBody(req.Body); err != nil {
-		return Draft{}, err
-	}
-	raw, err := buildMIME(marker.MessageID(domainOf(s.identities.Primary)), hd, req.Body)
+	env, err := newEnvelope(&mail.Address{Address: cur.From},
+		keep(req.To, cur.To), keep(req.Cc, cur.Cc), keep(req.Bcc, cur.Bcc), cmp.Or(req.Subject, cur.Subject))
 	if err != nil {
-		return Draft{}, invalid("draft could not be encoded")
-	}
-
-	if !s.budget.Take() {
-		return Draft{}, ErrLimit
-	}
-	if err := s.store.AppendDraft(ctx, raw); err != nil {
 		return Draft{}, err
 	}
-	d, err := s.appended(ctx, marker, versions, cur.From)
+	env.inReplyTo, env.references = cur.InReplyTo, cur.References
+	d, err := s.write(ctx, marker, env, req.Body, versions)
 	if err != nil {
 		var bad *unverified
 		if !errors.As(err, &bad) {
@@ -113,40 +83,10 @@ func (s *Service) Update(ctx context.Context, req Update) (Draft, error) {
 	return d, nil
 }
 
-// appended finds the one item carrying marker that is not among before and checks it is the
-// unsent draft of marker's kind from sender. When that item reads back otherwise, the error is
-// an *unverified naming it.
-func (s *Service) appended(ctx context.Context, marker Marker, before []Draft, sender string) (Draft, error) {
-	after, err := s.items(ctx, marker.ID)
-	if err != nil {
-		return Draft{}, err
-	}
-	var fresh []Draft
-	for _, d := range after {
-		if !slices.ContainsFunc(before, func(b Draft) bool { return b.UID == d.UID }) {
-			fresh = append(fresh, d)
-		}
-	}
-	if len(fresh) != 1 {
-		return Draft{}, ErrNotVerified
-	}
-	d := fresh[0]
-	if d.Kind != marker.Kind || !d.Unsent || d.From != sender {
-		return Draft{}, &unverified{uid: d.UID}
-	}
-	return d, nil
-}
-
-// unverified is the one fresh item that read back as something other than the replacement.
-type unverified struct{ uid uint32 }
-
-func (u *unverified) Error() string { return ErrNotVerified.Error() }
-func (u *unverified) Unwrap() error { return ErrNotVerified }
-
-// keepOr validates requested when the agent sent it, else keeps current.
-func keepOr(field string, requested, current []string, min int) ([]*mail.Address, error) {
+// keep is requested when the agent sent it, else current.
+func keep(requested, current []string) []string {
 	if requested == nil {
-		requested = current
+		return current
 	}
-	return addressList(field, requested, min)
+	return requested
 }
