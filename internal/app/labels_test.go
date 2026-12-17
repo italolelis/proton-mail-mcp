@@ -152,7 +152,7 @@ func TestLabelThreadReportsPartialProgressAndRetryFinishes(t *testing.T) {
 		t.Fatalf("Labels/Triage: FYI holds %d messages after a partial call, want 1", got)
 	}
 	recs := toolCalls(t, h)
-	if last := recs[len(recs)-1]; last["tool"] != "label_thread" || last["outcome"] != "partial" || last["thread_id"] != id {
+	if last := recs[len(recs)-1]; last["tool"] != "label_thread" || last["outcome"] != "partial" || last["thread_id"] == nil {
 		t.Errorf("partial call audited as %v, want outcome partial with the thread_id", last)
 	}
 
@@ -353,8 +353,13 @@ func TestLabelThreadAuditRecordsAreRedacted(t *testing.T) {
 			t.Errorf("audit log contains %q", secret)
 		}
 	}
-	if !strings.Contains(log, id) {
-		t.Error("audit log does not record the opaque thread_id of the labeled Thread")
+	if strings.Contains(log, id) {
+		t.Error("audit log records the raw thread_id instead of its keyed reference")
+	}
+	for _, r := range toolCalls(t, h) {
+		if r["tool"] == "label_thread" && r["outcome"] == "ok" && r["thread_id"] == nil {
+			t.Errorf("label_thread record %v has no thread_id reference", r)
+		}
 	}
 }
 

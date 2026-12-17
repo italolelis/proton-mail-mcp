@@ -501,8 +501,8 @@ func TestThreadAuditRecordsCarryTheThreadIDButNoMailContent(t *testing.T) {
 	if recs[0]["tool"] != "list_threads" || recs[0]["outcome"] != "ok" {
 		t.Errorf("list record = %v", recs[0])
 	}
-	if recs[1]["tool"] != "read_thread" || recs[1]["outcome"] != "ok" || recs[1]["thread_id"] != id {
-		t.Errorf("read record = %v, want ok with thread_id %s", recs[1], id)
+	if ref, _ := recs[1]["thread_id"].(string); recs[1]["tool"] != "read_thread" || recs[1]["outcome"] != "ok" || ref == "" || ref == id {
+		t.Errorf("read record = %v, want ok with a thread_id reference other than the raw ID", recs[1])
 	}
 	log := h.AuditLog()
 	for _, leak := range []string{

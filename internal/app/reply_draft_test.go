@@ -270,7 +270,7 @@ func TestReplyDraftAuditRecordsCarryTheThreadIDButNoContent(t *testing.T) {
 			}
 		}
 	}
-	if len(replies) != 2 || replies[0]["outcome"] != "ok" || replies[0]["thread_id"] != id ||
+	if len(replies) != 2 || replies[0]["outcome"] != "ok" || replies[0]["thread_id"] == nil ||
 		replies[1]["outcome"] != "backend_unavailable" {
 		t.Errorf("save_reply_draft records = %v", replies)
 	}

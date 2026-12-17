@@ -66,7 +66,9 @@ The binary needs no writable filesystem, no state directory and no outbound netw
 | `MAIL_MCP_DRAFT_SECRET` or `MAIL_MCP_DRAFT_SECRET_FILE` | required | At least 32 characters. Signs the Message-ID of every Server draft so the server can prove, after a restart, which drafts it made. Keep it stable: a new secret orphans earlier Server drafts. |
 
 `mail-mcp` writes one JSON audit record per tool call to stdout (tool, Thread ID when there is one, outcome,
-duration) and a `request_rejected` record for each request without a valid token. Records never contain message
+duration). The Thread ID is recorded as a keyed hash (HMAC with `MAIL_MCP_DRAFT_SECRET`), because a Thread ID
+encodes its root Message-ID, which can carry an address: records about the same Thread share one value, but the
+value cannot be turned back into the ID or the address and a `request_rejected` record for each request without a valid token. Records never contain message
 content, addresses, tokens or credentials. Operational logs go to stderr.
 
 Every secret (`MAIL_MCP_TOKEN`, `MAIL_MCP_BRIDGE_PASSWORD`, `MAIL_MCP_DRAFT_SECRET`) can come from a file named by
