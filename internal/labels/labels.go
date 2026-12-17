@@ -19,7 +19,7 @@ import (
 
 // ErrNotTriageLabel means the label is not one of mailbox.TriageLabels. Its text is safe to
 // show an agent.
-var ErrNotTriageLabel = errors.New("label must be one of: Triage: Reply, Triage: Waiting, Triage: FYI, Triage: Seen")
+var ErrNotTriageLabel = errors.New("label must be one of: " + strings.Join(mailbox.TriageLabels, ", "))
 
 // ErrLimit means the mailbox's hourly label application budget is spent. Its text is safe to
 // show an agent.

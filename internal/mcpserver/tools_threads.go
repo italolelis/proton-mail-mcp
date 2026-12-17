@@ -35,7 +35,7 @@ type listThreadsIn struct {
 	To         string `json:"to,omitempty" jsonschema:"only Threads with a message whose To or Cc address or name contains this text"`
 	Since      string `json:"since,omitempty" jsonschema:"only Threads with a message dated at or after this time: RFC 3339, or YYYY-MM-DD for midnight UTC"`
 	Until      string `json:"until,omitempty" jsonschema:"only Threads with a message dated before this time (exclusive): RFC 3339, or YYYY-MM-DD for midnight UTC"`
-	Label      string `json:"label,omitempty" jsonschema:"only Threads with a message carrying this Triage label: Triage: Reply, Triage: Waiting, Triage: FYI or Triage: Seen"`
+	Label      string `json:"label,omitempty"`
 	UnreadOnly bool   `json:"unread_only,omitempty" jsonschema:"only Threads with an unread message matching the other filters"`
 }
 
@@ -96,6 +96,9 @@ func registerThreads(ts *toolset) {
 			"satisfies every filter given. limit counts distinct matching Threads. Pass a returned " +
 			"thread_id to read_thread for every message. Listing never marks mail as read.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		InputSchema: inputSchema[listThreadsIn](map[string]string{
+			"label": "only Threads with a message carrying this Triage label: " + triageLabelNames(),
+		}),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listThreadsIn) (*mcp.CallToolResult, listThreadsOut, error) {
 		limit := in.Limit
 		if limit == 0 {

@@ -1,6 +1,8 @@
 package app_test
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -353,5 +355,27 @@ func TestLabelThreadAuditRecordsAreRedacted(t *testing.T) {
 	}
 	if !strings.Contains(log, id) {
 		t.Error("audit log does not record the opaque thread_id of the labelled Thread")
+	}
+}
+
+func TestLabelToolSchemasNameEveryTriageLabel(t *testing.T) {
+	h := testkit.Start(t)
+	res, err := h.Connect(t).ListTools(context.Background(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "label_thread" && tool.Name != "list_threads" {
+			continue
+		}
+		schema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []string{"Triage: Reply", "Triage: Waiting", "Triage: FYI", "Triage: Seen"} {
+			if !strings.Contains(string(schema), l) {
+				t.Errorf("%s input schema does not name %q: %s", tool.Name, l, schema)
+			}
+		}
 	}
 }

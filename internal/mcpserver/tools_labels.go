@@ -14,7 +14,7 @@ import (
 
 type labelThreadIn struct {
 	ThreadID string `json:"thread_id" jsonschema:"a thread_id returned by list_threads"`
-	Label    string `json:"label" jsonschema:"one of: Triage: Reply, Triage: Waiting, Triage: FYI, Triage: Seen"`
+	Label    string `json:"label"`
 }
 
 type labelThreadOut struct {
@@ -34,10 +34,11 @@ func registerLabelThread(ts *toolset) {
 	)
 	addTool(ts, &mcp.Tool{
 		Name: "label_thread",
-		Description: "Add one Triage label (Triage: Reply, Triage: Waiting, Triage: FYI or Triage: Seen) to every " +
+		Description: "Add one Triage label (" + triageLabelNames() + ") to every " +
 			"message of a Thread. Folders and other labels are kept. Repeating a call is safe; after a partial " +
 			"failure, call again to finish. Each call that changes something counts toward the hourly Thread label limit.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+		InputSchema: inputSchema[labelThreadIn](map[string]string{"label": "one of: " + triageLabelNames()}),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in labelThreadIn) (*mcp.CallToolResult, labelThreadOut, error) {
 		r, err := svc.Apply(ctx, in.ThreadID, in.Label)
 		if r.ThreadID != "" {
