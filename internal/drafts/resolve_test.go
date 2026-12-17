@@ -120,3 +120,38 @@ func TestAnItemWhoseOwnMessageIDDiffersIsNotTheDraft(t *testing.T) {
 		t.Errorf("Resolve = %v, want ErrNotFound", err)
 	}
 }
+
+func TestAfterRestartAReplyDraftIsRecognisedWithoutItsReplyHeaders(t *testing.T) {
+	h := testkit.Start(t)
+	// Stock Bridge drops In-Reply-To and References when it stores a draft.
+	h.IMAP.DropDraftReplyHeaders()
+	h.IMAP.Append("INBOX", "Message-ID: <q-1@sender.test>\r\nFrom: ann@sender.test\r\nTo: "+testkit.PrimaryAddress+
+		"\r\nSubject: Question\r\nContent-Type: text/plain\r\n\r\nWell?\r\n", nil, time.Now())
+	cs := h.Connect(t)
+	var list struct {
+		Threads []struct {
+			ThreadID string `json:"thread_id"`
+		} `json:"threads"`
+	}
+	testkit.Structured(t, h.Call(t, cs, "list_threads", nil), &list)
+	res := h.Call(t, cs, "save_reply_draft", map[string]any{"thread_id": list.Threads[0].ThreadID, "body": "Yes."})
+	if res.IsError {
+		t.Fatalf("save_reply_draft: %s", testkit.Text(res))
+	}
+	var out struct {
+		DraftID string `json:"draft_id"`
+	}
+	testkit.Structured(t, res, &out)
+	stored := h.IMAP.Messages(t, "Drafts")
+	if len(stored) != 1 || stored[0].Header(t, "In-Reply-To") != "" || stored[0].Header(t, "References") != "" {
+		t.Fatalf("fake did not drop the reply headers")
+	}
+
+	d, err := restarted(t, h, testkit.DraftSecret).Resolve(context.Background(), out.DraftID)
+	if err != nil {
+		t.Fatalf("Resolve after restart: %v", err)
+	}
+	if d.Kind != drafts.Reply || !d.Unsent || d.Subject != "Re: Question" {
+		t.Errorf("resolved %+v", d)
+	}
+}

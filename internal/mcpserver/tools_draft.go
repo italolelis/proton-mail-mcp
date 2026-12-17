@@ -75,6 +75,10 @@ func draftError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.InvalidInput, in.Error())
 	case errors.Is(err, drafts.ErrSenderNotAllowed):
 		return toolError(ctx, audit.Forbidden, drafts.ErrSenderNotAllowed.Error())
+	case errors.Is(err, drafts.ErrNoParent):
+		return toolError(ctx, audit.InvalidInput, drafts.ErrNoParent.Error())
+	case errors.Is(err, drafts.ErrNoSender):
+		return toolError(ctx, audit.Forbidden, drafts.ErrNoSender.Error())
 	case errors.Is(err, drafts.ErrLimit):
 		return toolError(ctx, audit.LimitExceeded, drafts.ErrLimit.Error())
 	case errors.Is(err, drafts.ErrNotServerDraft):

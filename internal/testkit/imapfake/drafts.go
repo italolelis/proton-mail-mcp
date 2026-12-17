@@ -17,10 +17,18 @@ var draftSenders sync.Map // *Fake -> string
 // does when it cannot send as the requested address.
 func (f *Fake) RewriteDraftSender(addr string) { draftSenders.Store(f, addr) }
 
-// Append stores a message, applying RewriteDraftSender to Drafts.
+// draftReplyHeadersDropped holds the fakes that drop reply headers from drafts.
+var draftReplyHeadersDropped sync.Map // *Fake -> bool
+
+// DropDraftReplyHeaders makes every later APPEND to Drafts store the draft without In-Reply-To
+// and References, as stock Bridge does: it forwards neither to Proton.
+func (f *Fake) DropDraftReplyHeaders() { draftReplyHeadersDropped.Store(f, true) }
+
+// Append stores a message, applying RewriteDraftSender and DropDraftReplyHeaders to Drafts.
 func (s *session) Append(mailbox string, r imap.LiteralReader, options *imap.AppendOptions) (*imap.AppendData, error) {
-	addr, ok := draftSenders.Load(s.fake)
-	if !ok || mailbox != "Drafts" {
+	addr, rewrite := draftSenders.Load(s.fake)
+	_, drop := draftReplyHeadersDropped.Load(s.fake)
+	if (!rewrite && !drop) || mailbox != "Drafts" {
 		return s.UserSession.Append(mailbox, r, options)
 	}
 	raw, err := io.ReadAll(r)
@@ -32,7 +40,13 @@ func (s *session) Append(mailbox string, r imap.LiteralReader, options *imap.App
 		return nil, err
 	}
 	h := mr.Header
-	h.SetAddressList("From", []*mail.Address{{Address: addr.(string)}})
+	if rewrite {
+		h.SetAddressList("From", []*mail.Address{{Address: addr.(string)}})
+	}
+	if drop {
+		h.Del("In-Reply-To")
+		h.Del("References")
+	}
 	var buf bytes.Buffer
 	w, err := mail.CreateSingleInlineWriter(&buf, h)
 	if err != nil {
