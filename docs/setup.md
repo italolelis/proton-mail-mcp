@@ -48,6 +48,56 @@ docker buildx build --platform linux/amd64,linux/arm64 -t mail-mcp .
 
 The binary needs no writable filesystem, no state directory and no outbound network beyond Bridge on loopback.
 
+## Container images
+
+CI (`.github/workflows/main.yml`) builds two images on every push and pull request, and publishes them to GHCR
+only on pushes to `main` and `v*` tags:
+
+| Image | Built from | Platforms | User |
+|---|---|---|---|
+| `ghcr.io/italolelis/proton-mail-mcp` | `Dockerfile` | linux/amd64, linux/arm64 | distroless `nonroot` (65532) |
+| `ghcr.io/italolelis/proton-mail-mcp-bridge` | `docker/bridge/Dockerfile` | linux/amd64 only | `bridge`, uid/gid 10001 |
+
+Tags: the branch name (`main`), `pr-<n>` (built, not pushed), `sha-<short>` for every published commit, and for a
+`vX.Y.Z` tag `X.Y.Z`, `X.Y` and `X` plus `latest`. Pin a deployment to a semver or `sha-` tag. The GHCR packages
+do not exist until the first publish from `main` creates them; they start private, so make them public or give the
+cluster a pull secret.
+
+### Bridge image
+
+Proton's official Bridge `.deb` (pinned to 3.27.2) on `debian:13-slim`. The build checks the `.deb` against a
+pinned sha256 and against Proton's detached signature from the Bridge signing key
+(`D51E 64D3 E63E DC3E EF78 64CE E2C7 5D68 E623 4B07`). Proton ships Linux Bridge for amd64 only, so the Bridge
+image, and therefore the pod running both containers, needs an amd64 node. To bump Bridge, change
+`BRIDGE_VERSION` and `BRIDGE_SHA256` together, from
+`https://proton.me/download/current_version_linux.json`.
+
+All state lives under **`/data`**, meant for a persistent volume owned by uid/gid 10001 (in Kubernetes,
+`fsGroup: 10001`): Bridge's config and vault (`/data/config`), message cache (`/data/data`, which also holds
+Bridge's own rotated log files), cache (`/data/cache`), and its keychain. Headless Bridge has no desktop keychain,
+so the entrypoint uses `pass`: on first start it creates a passphrase-less GPG key in `/data/gnupg` and a `pass`
+store in `/data/password-store`, and on later starts finds them and leaves them alone. The vault key is only as
+safe as the volume; treat the volume as a secret.
+
+The entrypoint takes one optional argument:
+
+- **No arguments**: serves Bridge non-interactively. IMAP listens on `127.0.0.1:1143` (STARTTLS), SMTP on
+  `127.0.0.1:1025` (unused by `mail-mcp`). Both bind loopback only, so `mail-mcp` must share the pod's network
+  namespace. Warnings and errors go to stderr. On `SIGTERM` it stops Bridge and exits 0.
+- **`init`**: the interactive Bridge CLI (`bridge --cli`) against the same `/data`, for one-off sign-in.
+
+Sign-in, once, and again whenever Bridge is signed out:
+
+1. Scale the Deployment to 0: Bridge holds a lock on its state, so two Bridges cannot share `/data`.
+2. Run a one-off pod with the same volume, an interactive TTY and the argument `init`, for example
+   `kubectl run bridge-init -it --rm --restart=Never --image=ghcr.io/italolelis/proton-mail-mcp-bridge:<tag>
+   --overrides=<pod spec mounting the PVC at /data, fsGroup 10001> -- init`.
+3. At the `>>>` prompt: `login` (Proton username, password, then 2FA), then `info` to show the Bridge IMAP
+   username and password. Store that password as the `mail-mcp` Bridge password secret. Also run
+   `updates autoupdates disable`: the image runs Bridge without Proton's launcher, so a downloaded update would
+   never be applied; upgrade by moving to a newer image instead.
+4. `exit`, then scale the Deployment back to 1.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -216,7 +266,10 @@ repository.
   (one pod, or one host) and do not publish Bridge's ports. Set `MAIL_MCP_LISTEN` to the address agents reach
   (inside a container, `0.0.0.0:8080`); expose only that port, only to agents, behind TLS if it leaves the host.
 - **Bridge**: one Bridge instance, signed in to the mailbox, in combined address mode, with its vault, keychain and
-  cache on a persistent volume owned by Bridge alone. `mail-mcp` needs none of Bridge's files.
+  cache on a persistent volume owned by Bridge alone. `mail-mcp` needs none of Bridge's files. With the
+  `proton-mail-mcp-bridge` image (see [Container images](#container-images)): a sidecar in the same pod, no
+  arguments, the volume at `/data` writable by uid/gid 10001, an amd64 node, and sign-in through the one-off
+  `init` pod while the Deployment is scaled to 0.
 - **Secrets**, mounted as files and passed by `_FILE`: the bearer token (≥32 characters), the Bridge IMAP password,
   and the draft secret (≥32 characters, never rotated casually: a new one orphans existing Server drafts).
   Optionally Bridge's certificate for `MAIL_MCP_BRIDGE_CA_FILE`.
