@@ -217,7 +217,18 @@ func hasFlag(m *imapclient.FetchMessageBuffer, f imap.Flag) bool {
 // appendRaw stores msg in mb.
 func appendRaw(t *testing.T, c *imapclient.Client, mb, msg string) {
 	t.Helper()
-	cmd := c.Append(mb, int64(len(msg)), nil)
+	appendWith(t, c, mb, msg, nil)
+}
+
+// appendDraft stores msg in Drafts as an unsent draft, as the owner's mail client would.
+func appendDraft(t *testing.T, c *imapclient.Client, msg string) {
+	t.Helper()
+	appendWith(t, c, "Drafts", msg, &imap.AppendOptions{Flags: []imap.Flag{imap.FlagDraft, imap.FlagSeen}})
+}
+
+func appendWith(t *testing.T, c *imapclient.Client, mb, msg string, opts *imap.AppendOptions) {
+	t.Helper()
+	cmd := c.Append(mb, int64(len(msg)), opts)
 	if _, err := cmd.Write([]byte(msg)); err != nil {
 		t.Fatalf("append write: %v", err)
 	}

@@ -247,7 +247,8 @@ go test -tags integration ./test/integration/ -v
 |---|---|
 | `TestBridgeStatusHealthAndAuthentication` | `/healthz` ok, `401` without a token, `mailbox_status` identities and the four Triage labels after startup; logs which allowed addresses have visible mail (address mode). |
 | `TestBridgeThreadsAcrossFoldersFilteringSafeReadsAndLabels` | A seeded INBOX message and Sent reply list and read as one Thread; subject, from, to, since and label filters; HTML link reduced to its domain; read state unchanged; `label_thread` add-only and idempotent, the message stays in INBOX. |
-| `TestBridgeNewDraftOwnershipAfterRestartAndReplacement` | `create_draft` stored unsent with `\Draft` and the marker intact, not in Sent; a second server process replaces it twice; Drafts holds the newest version, Trash the two older ones. |
+| `TestBridgeNewDraftOwnershipAfterRestartAndReplacement` | `create_draft` stored unsent with `\Draft` and the marker intact, not in Sent; a second server process replaces it twice; Drafts holds the newest version, Trash the two older ones; with a byte-identical second version in Drafts, the next update accepts both, so content stamps survive Bridge. |
+| `TestBridgeUpdateDraftLeavesOtherDraftsUntouched` | A draft appended straight to Drafts with an ordinary Message-ID, and one copying the marker's shape and domain without the secret: `update_draft` rejects both, and both stay in Drafts unchanged and out of Trash. |
 | `TestBridgeReplyDraftRoundTripAfterRestart` | `save_reply_draft` on a seeded message; a second process revises it as a Reply draft; logs which reply headers Bridge kept. |
 | `TestBridgeHealthAcrossAnOutage` | Only with `MAIL_MCP_IT_OBSERVE_HEALTH=3m`: polls `/healthz` while the operator stops, restarts or signs out Bridge, logs each transition and requires recovery to `ok`. |
 
