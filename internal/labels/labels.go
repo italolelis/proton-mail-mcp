@@ -104,13 +104,13 @@ func (s *Service) Apply(ctx context.Context, threadID, label string) (Result, er
 // add labels m from its first copy that is still in the mailbox, preferring folder copies.
 func (s *Service) add(ctx context.Context, m threads.Message, label string) error {
 	for _, loc := range sources(m) {
-		err := s.writer.AddLabel(ctx, loc, label)
+		err := s.writer.AddLabel(ctx, loc, m.MessageID, label)
 		if errors.Is(err, mailbox.ErrNoLabel) {
 			// Startup could not ensure the label; create it and try once more.
 			if err := s.writer.CreateLabel(ctx, label); err != nil {
 				return err
 			}
-			err = s.writer.AddLabel(ctx, loc, label)
+			err = s.writer.AddLabel(ctx, loc, m.MessageID, label)
 		}
 		if errors.Is(err, mailbox.ErrMessageGone) {
 			continue

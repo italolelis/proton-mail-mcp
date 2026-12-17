@@ -51,9 +51,11 @@ var ErrNoLabel = errors.New("label does not exist")
 // cannot be used at all.
 type LabelWriter interface {
 	// AddLabel copies the message at loc into LabelMailbox(label), which adds the label and
-	// leaves the message's folder and other labels as they are. ErrMessageGone means the
-	// message is no longer at loc; ErrNoLabel that the label mailbox does not exist.
-	AddLabel(ctx context.Context, loc Location, label string) error
+	// leaves the message's folder and other labels as they are. On the connection that copies,
+	// it re-checks loc: the folder's UIDVALIDITY must still be loc.UIDValidity and, when
+	// messageID is not empty, the message at loc.UID must still carry it. ErrMessageGone means
+	// the message is no longer at loc; ErrNoLabel that the label mailbox does not exist.
+	AddLabel(ctx context.Context, loc Location, messageID, label string) error
 	// CreateLabel creates LabelMailbox(label). A label that already exists is not an error.
 	CreateLabel(ctx context.Context, label string) error
 }
