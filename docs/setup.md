@@ -15,7 +15,7 @@ moves or unlabels mail; the only route to Trash is `update_draft` replacing an o
 - **Proton Mail Bridge**, signed in to the mailbox, running on the same host or network namespace as `mail-mcp`.
   Keep Bridge's vault, keychain and cache on persistent storage, so a restart does not sign it out or resync the
   mailbox.
-- **Bridge's IMAP credentials**: the username (an address of the account) and the Bridge-generated password,
+- **Bridge IMAP credentials**: the username (an address of the account) and the Bridge-generated password,
   shown by `bridge --cli` → `info` or in the Bridge app. This is not the Proton password. Treat it as a secret.
 - **Address mode**: use combined mode (Bridge's default) so one IMAP login sees the whole mailbox. In split mode
   each address is a separate IMAP account and the Mail server sees only the login address's mail.
@@ -55,8 +55,8 @@ The binary needs no writable filesystem, no state directory and no outbound netw
 | `MAIL_MCP_TOKEN` or `MAIL_MCP_TOKEN_FILE` | required | Bearer token MCP clients must present. |
 | `MAIL_MCP_LISTEN` | `127.0.0.1:8080` | HTTP listen address for `/mcp` and `/healthz`. |
 | `MAIL_MCP_BRIDGE_ADDR` | `127.0.0.1:1143` | Bridge IMAP address. Must be a loopback IP. |
-| `MAIL_MCP_BRIDGE_USERNAME` | required | Bridge IMAP username. |
-| `MAIL_MCP_BRIDGE_PASSWORD` or `MAIL_MCP_BRIDGE_PASSWORD_FILE` | required | Bridge-generated IMAP password. |
+| `MAIL_MCP_BRIDGE_USERNAME` | required | Username of the Bridge IMAP credentials. |
+| `MAIL_MCP_BRIDGE_PASSWORD` or `MAIL_MCP_BRIDGE_PASSWORD_FILE` | required | Password of the Bridge IMAP credentials. |
 | `MAIL_MCP_BRIDGE_CA_FILE` | unset | PEM of Bridge's self-signed certificate, to pin it. Unset: the loopback STARTTLS connection is not verified. |
 | `MAIL_MCP_BRIDGE_TIMEOUT` | `10s` | Bound on connecting plus one IMAP operation. |
 | `MAIL_MCP_PRIMARY_ADDRESS` | required | Owner's default sender address. |
@@ -133,7 +133,7 @@ Upstream session signals Bridge exposes over IMAP (from the Bridge v3.27.2 sourc
 
 - **Proton session revoked or refresh failed.** Bridge signs the account out and removes it from its IMAP server:
   open IMAP sessions are closed and every new LOGIN gets `NO`. The port stays up.
-- **Wrong Bridge password, unknown or disabled address, account not loaded at startup.** LOGIN gets the same `NO`.
+- **Wrong Bridge IMAP credentials, unknown or disabled address, account not loaded at startup.** LOGIN gets the same `NO`.
   IMAP cannot tell this apart from a revoked session, so both are `auth_failed`; the Bridge app or CLI shows which.
 - **Proton unreachable (network down).** Bridge keeps serving its local cache with no IMAP signal. Reads succeed;
   writes that go through Proton (label copies, draft appends, mailbox creation) fail with `NO`, often after long
@@ -146,7 +146,7 @@ Recovery needs no action on the Mail server: it reconnects to Bridge on the next
 | `/healthz` | Operator action |
 |---|---|
 | `unreachable` | Start or restart Bridge; check it shares the server's network namespace and listens on `MAIL_MCP_BRIDGE_ADDR`. |
-| `auth_failed` | Open Bridge (`bridge --cli`, then `info`): sign the account back in if it was signed out, or update the Bridge password secret if Bridge regenerated it, then restart `mail-mcp`. |
+| `auth_failed` | Open Bridge (`bridge --cli`, then `info`): sign the account back in if it was signed out, or update the Bridge IMAP credentials secret if Bridge regenerated them, then restart `mail-mcp`. |
 | `error` | Bridge is up but cannot list mailboxes, usually during its initial sync; wait, then check Bridge's logs. |
 
 So `ok` establishes that cached mail is readable. A successful read of cached mail cannot establish that Bridge
@@ -174,7 +174,7 @@ draft after a restart from the signed Message-ID alone, so the dropped headers d
 Where Proton Mail shows such a draft is **not yet observed**. To record it, run
 `TestBridgeReplyDraftRoundTripAfterRestart` (see below) against a disposable mailbox with
 `MAIL_MCP_IT_KEEP_REPLY_DRAFT=1`, open the kept `Re: mail-mcp it reply …` draft in the Proton Mail web app, note here whether it opens
-inside the original conversation or on its own, then delete the draft and its seeded message. Until then, assume it
+inside the original Thread or on its own, then delete the draft and its seeded message. Until then, assume it
 opens on its own.
 
 ## Deployment contract
@@ -237,5 +237,5 @@ running the suite.
 |---|---|---|
 | Address mode | **Pending.** Assumed: combined mode lets one login see every address's mail. | Run `TestBridgeStatusHealthAndAuthentication` with every alias in `MAIL_MCP_ALLOWED_ADDRESSES` and some mail to each. In combined mode each line reads `visible=true`; in split mode only the login address does. Repeat after switching Bridge to split mode to confirm the difference. |
 | Upstream session visibility | **Pending.** Expected from the Bridge v3.27.2 source (see above): a revoked session gives `auth_failed`; Proton offline keeps `ok`. | Run `TestBridgeHealthAcrossAnOutage` with `MAIL_MCP_IT_OBSERVE_HEALTH=5m`. During the window: stop and start Bridge (expect `unreachable` then `ok`); sign the account out in `bridge --cli` and back in (expect `auth_failed` then `ok`); cut the host's internet (expect `ok` throughout). |
-| Reply draft web placement | **Pending.** Assumed: it opens on its own, outside the conversation. | Run `TestBridgeReplyDraftRoundTripAfterRestart` with `MAIL_MCP_IT_KEEP_REPLY_DRAFT=1`, then open the kept draft in the Proton Mail web app (see "Reply drafts through stock Bridge"). |
+| Reply draft web placement | **Pending.** Assumed: it opens on its own, outside the Thread. | Run `TestBridgeReplyDraftRoundTripAfterRestart` with `MAIL_MCP_IT_KEEP_REPLY_DRAFT=1`, then open the kept draft in the Proton Mail web app (see "Reply drafts through stock Bridge"). |
 | Reply headers on append | **Pending.** Expected from the Bridge source: `In-Reply-To` and `References` dropped. | The reply test logs `reply headers kept In-Reply-To=… References=…`. |

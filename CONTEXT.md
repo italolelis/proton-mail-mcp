@@ -23,6 +23,11 @@ Proton Mail Bridge, the program that exposes a Proton mailbox over IMAP and SMTP
 connects to its IMAP service.
 _Avoid_: proton bridge daemon, mail proxy
 
+**Bridge IMAP credentials**:
+The IMAP username and password **Bridge** generates for one signed-in account, which the **Mail server** uses to log
+in to Bridge's IMAP service. They are not the Proton password, and Bridge may regenerate them.
+_Avoid_: bridge password, IMAP password, app password
+
 ### Mail
 
 **Thread**:

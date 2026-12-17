@@ -230,7 +230,7 @@ func TestBridgeNewDraftOwnershipAfterRestartAndReplacement(t *testing.T) {
 //
 // Web placement is observed by hand, as docs/setup.md describes: with
 // MAIL_MCP_IT_KEEP_REPLY_DRAFT=1 the draft and its Thread stay in place; open the draft in
-// Proton Mail, note whether it opens inside the conversation or on its own, then delete both.
+// Proton Mail, note whether it opens inside the Thread or on its own, then delete both.
 func TestBridgeReplyDraftRoundTripAfterRestart(t *testing.T) {
 	cfg := liveConfig(t)
 	id := stamp()

@@ -21,7 +21,7 @@ func registerUpdateDraft(ts *toolset) {
 	svc := draftService(ts.deps)
 	addTool(ts, &mcp.Tool{
 		Name: "update_draft",
-		Description: "Replace a draft this server saved with a revised version; the draft_id stays the same. " +
+		Description: "Replace a Server draft (a draft this server saved) with a revised version; the draft_id stays the same. " +
 			"A Reply draft accepts only a new body; a New draft also accepts to, cc, bcc and subject. " +
 			"The revision is saved and verified before the previous version moves to Trash, so a failure always " +
 			"leaves a usable draft; repeating a failed update is safe. Drafts this server did not create are never " +

@@ -163,7 +163,7 @@ func (s *Service) Search(ctx context.Context, f Filter, limit int) ([]Thread, er
 }
 
 // complete adds to each Thread found through matching messages the messages that name its
-// root, so a summary describes the conversation, not only the matching messages. It runs one
+// root, so a summary describes the whole Thread, not only the matching messages. It runs one
 // search round seeded by the roots alone, so its cost grows with the limit, not with Thread
 // sizes. Order is kept; Threads that turn out to be one are listed once.
 func (s *Service) complete(ctx context.Context, folders []string, sent map[string]bool, ts []Thread) ([]Thread, error) {

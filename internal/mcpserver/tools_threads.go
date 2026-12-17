@@ -91,7 +91,7 @@ func registerThreads(ts *toolset) {
 
 	addTool(ts, &mcp.Tool{
 		Name: "list_threads",
-		Description: "List the most recently active Threads (conversations across received and Sent mail), " +
+		Description: "List the most recently active Threads (an original message and every reply to it, across received and Sent mail), " +
 			"metadata only. Optional filters narrow the list: a Thread is listed when one of its messages " +
 			"satisfies every filter given. limit counts distinct matching Threads. Pass a returned " +
 			"thread_id to read_thread for every message. Listing never marks mail as read.",
