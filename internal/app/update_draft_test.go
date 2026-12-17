@@ -329,3 +329,34 @@ func TestUpdateDraftAuditRecordsCarryNoDraftContent(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateDraftTrashesNothingWhenDraftsWasRenumberedBeforeCleanup(t *testing.T) {
+	h := testkit.Start(t)
+	old := createDraft(t, h)
+	h.IMAP.Append("Drafts", "From: <"+testkit.PrimaryAddress+">\r\nTo: <ana@example.org>\r\nSubject: Mine\r\n"+
+		"Message-Id: <owner-draft-1@example.test>\r\nContent-Type: text/plain\r\n\r\nMine\r\n", []imap.Flag{imap.FlagDraft}, day(4))
+	// Bridge resyncs Drafts between the server's read and its move to Trash, so the UIDs it read
+	// now name other items: the old version's UID names the fresh replacement.
+	h.IMAP.ResyncBeforeNextWrite("Drafts")
+
+	res := h.Call(t, h.Connect(t), "update_draft", map[string]any{"draft_id": old.DraftID, "body": "Revised.\n"})
+	if !res.IsError || !strings.Contains(testkit.Text(res), "could not be moved to Trash") {
+		t.Fatalf("result = %v %q, want the failed-cleanup error", res.IsError, testkit.Text(res))
+	}
+	if n := len(h.IMAP.Messages(t, "Trash")); n != 0 {
+		t.Fatalf("%d items moved to Trash by stale UIDs, want none", n)
+	}
+	if n := len(h.IMAP.Messages(t, "Drafts")); n != 3 {
+		t.Fatalf("%d items in Drafts, want the old version, the revision and the owner's draft", n)
+	}
+
+	updateDraft(t, h, map[string]any{"draft_id": old.DraftID, "body": "Revised again.\n"})
+	var bodies []string
+	for _, d := range h.IMAP.Messages(t, "Drafts") {
+		bodies = append(bodies, d.Body(t))
+	}
+	slices.Sort(bodies)
+	if want := []string{"Mine\r\n", "Revised again.\r\n"}; !slices.Equal(bodies, want) {
+		t.Errorf("Drafts bodies after the repeat = %q, want %q", bodies, want)
+	}
+}

@@ -83,6 +83,10 @@ func (s *Service) appended(ctx context.Context, marker Marker, before []Draft, s
 	}
 	var fresh []Draft
 	for _, d := range after {
+		if len(before) > 0 && d.UIDValidity != before[0].UIDValidity {
+			// Drafts was renumbered between the reads, so UIDs cannot tell old from new.
+			return Draft{}, ErrNotVerified
+		}
 		if !slices.ContainsFunc(before, func(b Draft) bool { return b.UID == d.UID }) {
 			fresh = append(fresh, d)
 		}
@@ -92,13 +96,13 @@ func (s *Service) appended(ctx context.Context, marker Marker, before []Draft, s
 	}
 	d := fresh[0]
 	if d.Kind != marker.Kind || !d.Unsent || d.From != sender {
-		return Draft{}, &unverified{uid: d.UID}
+		return Draft{}, &unverified{uid: d.UID, uidValidity: d.UIDValidity}
 	}
 	return d, nil
 }
 
 // unverified is the one fresh item that read back as something other than the draft written.
-type unverified struct{ uid uint32 }
+type unverified struct{ uid, uidValidity uint32 }
 
 func (u *unverified) Error() string { return ErrNotVerified.Error() }
 func (u *unverified) Unwrap() error { return ErrNotVerified }

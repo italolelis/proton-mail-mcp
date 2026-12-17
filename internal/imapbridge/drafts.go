@@ -35,16 +35,14 @@ func (c *Client) AppendDraft(ctx context.Context, raw []byte) error {
 func (c *Client) FindDrafts(ctx context.Context, fragment string) ([]mailbox.StoredDraft, error) {
 	var out []mailbox.StoredDraft
 	err := c.do(ctx, func(conn *imapclient.Client) error {
-		if _, err := conn.Select(mailbox.DraftsMailbox, &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
-			return err
-		}
-		found, err := conn.UIDSearch(&imap.SearchCriteria{
-			Header: []imap.SearchCriteriaHeaderField{{Key: "Message-Id", Value: fragment}},
-		}, nil).Wait()
+		sel, err := conn.Select(mailbox.DraftsMailbox, &imap.SelectOptions{ReadOnly: true}).Wait()
 		if err != nil {
 			return err
 		}
-		uids := found.AllUIDs()
+		uids, err := searchMessageID(conn, fragment, nil)
+		if err != nil {
+			return err
+		}
 		if len(uids) == 0 {
 			return nil
 		}
@@ -56,7 +54,7 @@ func (c *Client) FindDrafts(ctx context.Context, fragment string) ([]mailbox.Sto
 			return err
 		}
 		for _, m := range msgs {
-			d := mailbox.StoredDraft{UID: uint32(m.UID), Header: m.FindBodySection(section)}
+			d := mailbox.StoredDraft{UID: uint32(m.UID), UIDValidity: sel.UIDValidity, Header: m.FindBodySection(section)}
 			for _, f := range m.Flags {
 				d.Flags = append(d.Flags, string(f))
 			}
@@ -67,21 +65,41 @@ func (c *Client) FindDrafts(ctx context.Context, fragment string) ([]mailbox.Sto
 	return out, err
 }
 
-// TrashDrafts moves items from Drafts to Trash with MOVE, which Bridge turns into a Proton
-// move to Trash; nothing is expunged or deleted for good.
-func (c *Client) TrashDrafts(ctx context.Context, uids []uint32) error {
-	if len(uids) == 0 {
+// TrashDrafts moves the selected items from Drafts to Trash with MOVE, which Bridge turns into a
+// Proton move to Trash; nothing is expunged or deleted for good. On the same connection as the
+// MOVE it checks Drafts' UIDVALIDITY and searches the selected UIDs for sel.Fragment again, so a
+// UID read earlier can never move an item that does not carry the fragment.
+func (c *Client) TrashDrafts(ctx context.Context, sel mailbox.DraftSelection) error {
+	if len(sel.UIDs) == 0 {
 		return nil
 	}
-	set := make([]imap.UID, 0, len(uids))
-	for _, u := range uids {
-		set = append(set, imap.UID(u))
-	}
 	return c.do(ctx, func(conn *imapclient.Client) error {
-		if _, err := conn.Select(mailbox.DraftsMailbox, nil).Wait(); err != nil {
+		data, err := conn.Select(mailbox.DraftsMailbox, nil).Wait()
+		if err != nil {
 			return err
 		}
-		_, err := conn.Move(imap.UIDSetNum(set...), mailbox.TrashMailbox).Wait()
+		if data.UIDValidity != sel.UIDValidity {
+			return mailbox.ErrRenumbered
+		}
+		owned, err := searchMessageID(conn, sel.Fragment, sel.UIDs)
+		if err != nil || len(owned) == 0 {
+			return err
+		}
+		_, err = conn.Move(imap.UIDSetNum(owned...), mailbox.TrashMailbox).Wait()
 		return err
 	})
+}
+
+// searchMessageID runs UID SEARCH in the selected mailbox for messages whose Message-ID contains
+// fragment, limited to within when it is not nil.
+func searchMessageID(conn *imapclient.Client, fragment string, within []uint32) ([]imap.UID, error) {
+	crit := &imap.SearchCriteria{Header: []imap.SearchCriteriaHeaderField{{Key: "Message-Id", Value: fragment}}}
+	if within != nil {
+		crit.UID = []imap.UIDSet{uidSet(within)}
+	}
+	found, err := conn.UIDSearch(crit, nil).Wait()
+	if err != nil {
+		return nil, err
+	}
+	return found.AllUIDs(), nil
 }

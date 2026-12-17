@@ -42,12 +42,14 @@ func (e *UnverifiedError) Unwrap() error { return ErrNotVerified }
 type Draft struct {
 	Marker
 	// UID is the item's UID in Drafts for this connection epoch; never persist it.
-	UID     uint32
-	From    string
-	To      []string
-	Cc      []string
-	Bcc     []string
-	Subject string
+	UID uint32
+	// UIDValidity is Drafts' UIDVALIDITY when UID was read.
+	UIDValidity uint32
+	From        string
+	To          []string
+	Cc          []string
+	Bcc         []string
+	Subject     string
 	// InReplyTo and References are the reply headers, when the item still carries them; stock
 	// Bridge drops both.
 	InReplyTo  string
@@ -134,7 +136,7 @@ func (s *Service) parse(it mailbox.StoredDraft) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
-	d := Draft{Marker: m, UID: it.UID, Unsent: slices.Contains(it.Flags, mailbox.FlagDraft)}
+	d := Draft{Marker: m, UID: it.UID, UIDValidity: it.UIDValidity, Unsent: slices.Contains(it.Flags, mailbox.FlagDraft)}
 	if from := addresses(h, "From"); len(from) > 0 {
 		d.From = from[0]
 	}

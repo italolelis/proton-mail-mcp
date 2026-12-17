@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"github.com/emersion/go-message/mail"
+
+	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
 )
 
 // ErrCleanup means the replacement was saved and verified but an older version could not be
@@ -68,14 +70,15 @@ func (s *Service) Update(ctx context.Context, req Update) (Draft, error) {
 		if !errors.As(err, &bad) {
 			return Draft{}, err
 		}
-		if err := s.store.TrashDrafts(ctx, []uint32{bad.uid}); err != nil {
+		sel := mailbox.DraftSelection{Fragment: marker.ID, UIDValidity: bad.uidValidity, UIDs: []uint32{bad.uid}}
+		if err := s.store.TrashDrafts(ctx, sel); err != nil {
 			return Draft{}, ErrReplacementStuck
 		}
 		return Draft{}, ErrReplacementRejected
 	}
-	old := make([]uint32, 0, len(versions))
+	old := mailbox.DraftSelection{Fragment: marker.ID, UIDValidity: cur.UIDValidity}
 	for _, v := range versions {
-		old = append(old, v.UID)
+		old.UIDs = append(old.UIDs, v.UID)
 	}
 	if err := s.store.TrashDrafts(ctx, old); err != nil {
 		return d, ErrCleanup
