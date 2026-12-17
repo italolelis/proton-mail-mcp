@@ -130,6 +130,7 @@ func searchCriteria(c mailbox.Criteria) *imap.SearchCriteria {
 		}
 		crit.And(orAll(alts))
 	}
+	addHeaderCriteria(crit, c)
 	return crit
 }
 

@@ -24,8 +24,6 @@ var ErrNotFound = errors.New("thread not found")
 
 // Bounds on how much of the mailbox one call looks at.
 const (
-	// ScanWindow is how many of the newest messages per folder List looks at.
-	ScanWindow = 500
 	// MaxThreadCopies bounds the folder copies Find collects for one Thread.
 	MaxThreadCopies = 1000
 	// maxExpandRounds bounds Find's search-and-expand rounds.
@@ -54,36 +52,9 @@ func New(src Source, ownerAddresses []string) *Service {
 	return &Service{src: src, owner: owner}
 }
 
-// List returns up to limit Threads, most recent activity first, built from the newest
-// ScanWindow messages of each folder. A listed Thread may hold more messages than it shows;
-// Find returns all of them.
+// List returns up to limit Threads, most recent activity first. It is Search with no filter.
 func (s *Service) List(ctx context.Context, limit int) ([]Thread, error) {
-	folders, sent, err := s.folders(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var copies []Message
-	for _, f := range folders {
-		uids, err := s.src.Search(ctx, f, mailbox.Criteria{})
-		if err != nil {
-			return nil, err
-		}
-		if len(uids) > ScanWindow {
-			uids = uids[len(uids)-ScanWindow:]
-		}
-		metas, err := s.src.FetchMeta(ctx, f, uids, HeaderFields)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range metas {
-			copies = append(copies, parseMeta(m, s.owner, sent))
-		}
-	}
-	ts := group(copies)
-	if len(ts) > limit {
-		ts = ts[:limit]
-	}
-	return ts, nil
+	return s.Search(ctx, Filter{}, limit)
 }
 
 // Find resolves a Thread ID to its whole Thread. It returns ErrInvalidID for a malformed ID
@@ -98,9 +69,7 @@ func (s *Service) Find(ctx context.Context, id string) (Thread, error) {
 		return Thread{}, err
 	}
 
-	seen := map[mailbox.Location]bool{}
 	known := map[string]bool{}
-	var copies []Message
 	frontier := []mailbox.HeaderMatch{}
 	switch ref.Kind {
 	case ProtonInternalID:
@@ -109,35 +78,9 @@ func (s *Service) Find(ctx context.Context, id string) (Thread, error) {
 		known[ref.Value] = true
 		frontier = append(frontier, idMatches(ref.Value)...)
 	}
-
-	for round := 0; round < maxExpandRounds && len(frontier) > 0 && len(copies) < MaxThreadCopies; round++ {
-		var next []mailbox.HeaderMatch
-		for _, f := range folders {
-			uids, err := s.src.Search(ctx, f, mailbox.Criteria{AnyHeader: frontier})
-			if err != nil {
-				return Thread{}, err
-			}
-			uids = slices.DeleteFunc(uids, func(u uint32) bool { return seen[mailbox.Location{Folder: f, UID: u}] })
-			if len(uids) == 0 {
-				continue
-			}
-			metas, err := s.src.FetchMeta(ctx, f, uids, HeaderFields)
-			if err != nil {
-				return Thread{}, err
-			}
-			for _, meta := range metas {
-				seen[meta.Location] = true
-				m := parseMeta(meta, s.owner, sent)
-				copies = append(copies, m)
-				for _, id := range idsOf(m) {
-					if !known[id] {
-						known[id] = true
-						next = append(next, idMatches(id)...)
-					}
-				}
-			}
-		}
-		frontier = next
+	copies, err := s.expand(ctx, folders, sent, frontier, known, maxExpandRounds)
+	if err != nil {
+		return Thread{}, err
 	}
 
 	// SEARCH HEADER matches substrings, so keep only the component that holds ref.
@@ -152,6 +95,50 @@ func (s *Service) Find(ctx context.Context, id string) (Thread, error) {
 		}
 	}
 	return Thread{}, ErrNotFound
+}
+
+// maxMatchesPerSearch bounds the header alternatives of one SEARCH command.
+const maxMatchesPerSearch = 60
+
+// expand collects every message reachable from frontier through Message-ID, In-Reply-To and
+// References, in at most rounds rounds and about MaxThreadCopies copies. known holds the IDs
+// already searched for; expand adds to it.
+func (s *Service) expand(ctx context.Context, folders []string, sent map[string]bool,
+	frontier []mailbox.HeaderMatch, known map[string]bool, rounds int) ([]Message, error) {
+	seen := map[mailbox.Location]bool{}
+	var copies []Message
+	for round := 0; round < rounds && len(frontier) > 0 && len(copies) < MaxThreadCopies; round++ {
+		var next []mailbox.HeaderMatch
+		for _, f := range folders {
+			for chunk := range slices.Chunk(frontier, maxMatchesPerSearch) {
+				uids, err := s.src.Search(ctx, f, mailbox.Criteria{AnyHeader: chunk})
+				if err != nil {
+					return nil, err
+				}
+				uids = slices.DeleteFunc(uids, func(u uint32) bool { return seen[mailbox.Location{Folder: f, UID: u}] })
+				if len(uids) == 0 {
+					continue
+				}
+				metas, err := s.src.FetchMeta(ctx, f, uids, HeaderFields)
+				if err != nil {
+					return nil, err
+				}
+				for _, meta := range metas {
+					seen[meta.Location] = true
+					m := parseMeta(meta, s.owner, sent)
+					copies = append(copies, m)
+					for _, id := range idsOf(m) {
+						if !known[id] {
+							known[id] = true
+							next = append(next, idMatches(id)...)
+						}
+					}
+				}
+			}
+		}
+		frontier = next
+	}
+	return copies, nil
 }
 
 // idMatches are the searches that find messages naming id.

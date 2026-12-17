@@ -1,6 +1,10 @@
 package mailbox
 
-import "strings"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // LabelsPrefix is the IMAP namespace under which Bridge exposes Proton labels. Copying a message
 // into a mailbox under it adds the label; anything else under Folders/ or a system mailbox is a
@@ -28,4 +32,28 @@ func ExistingTriageLabels(folders []Folder) []string {
 		}
 	}
 	return out
+}
+
+// IsTriageLabel reports whether name is exactly one of TriageLabels.
+func IsTriageLabel(name string) bool {
+	for _, l := range TriageLabels {
+		if l == name {
+			return true
+		}
+	}
+	return false
+}
+
+// ErrNoLabel means a label's mailbox does not exist yet.
+var ErrNoLabel = errors.New("label does not exist")
+
+// LabelWriter adds labels to messages. Errors wrap ErrUnavailable or ErrAuth when the mailbox
+// cannot be used at all.
+type LabelWriter interface {
+	// AddLabel copies the message at loc into LabelMailbox(label), which adds the label and
+	// leaves the message's folder and other labels as they are. ErrMessageGone means the
+	// message is no longer at loc; ErrNoLabel that the label mailbox does not exist.
+	AddLabel(ctx context.Context, loc Location, label string) error
+	// CreateLabel creates LabelMailbox(label). A label that already exists is not an error.
+	CreateLabel(ctx context.Context, label string) error
 }
