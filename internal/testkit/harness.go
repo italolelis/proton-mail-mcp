@@ -63,6 +63,16 @@ func Start(t testing.TB, opts ...func(*config.Config)) *Harness {
 	for _, o := range opts {
 		o(&cfg)
 	}
+	h := Serve(t, cfg)
+	h.IMAP = fake
+	return h
+}
+
+// Serve runs the Mail server with cfg against whatever Bridge cfg names, such as a live Bridge
+// in the opt-in integration suite. Each call is a separate server process with its own audit
+// stream, so calling it again with the same cfg is a restart. IMAP is nil.
+func Serve(t testing.TB, cfg config.Config) *Harness {
+	t.Helper()
 	buf := &syncBuffer{}
 	a, err := app.New(cfg, buf)
 	if err != nil {
@@ -74,13 +84,13 @@ func Start(t testing.TB, opts ...func(*config.Config)) *Harness {
 		ts.Close()
 		a.Close()
 	})
-	return &Harness{IMAP: fake, URL: ts.URL, Config: cfg, audit: buf}
+	return &Harness{URL: ts.URL, Config: cfg, audit: buf}
 }
 
 // Connect opens an MCP session with the configured bearer token.
 func (h *Harness) Connect(t testing.TB) *mcp.ClientSession {
 	t.Helper()
-	cs, err := h.ConnectWithToken(Token)
+	cs, err := h.ConnectWithToken(h.Config.Token)
 	if err != nil {
 		t.Fatalf("testkit: connect: %v", err)
 	}
