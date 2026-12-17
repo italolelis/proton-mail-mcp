@@ -1,0 +1,174 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/mail"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// MinTokenLength is the shortest bearer token Load accepts.
+const MinTokenLength = 32
+
+// Load reads the configuration from environment variables through getenv (os.Getenv in
+// production). Secrets may come from a file named by the variable with a _FILE suffix.
+// Errors name the variable at fault and never include its value.
+func Load(getenv func(string) string) (Config, error) {
+	var errs []error
+	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	cfg := Config{
+		Listen: or(getenv("MAIL_MCP_LISTEN"), "127.0.0.1:8080"),
+		Limits: DefaultLimits(),
+	}
+
+	var err error
+	if cfg.Token, err = secret(getenv, "MAIL_MCP_TOKEN"); err != nil {
+		errs = append(errs, err)
+	} else if len(cfg.Token) < MinTokenLength {
+		fail("MAIL_MCP_TOKEN must be at least %d characters", MinTokenLength)
+	}
+
+	cfg.Bridge.Addr = or(getenv("MAIL_MCP_BRIDGE_ADDR"), "127.0.0.1:1143")
+	if err := loopback(cfg.Bridge.Addr); err != nil {
+		fail("MAIL_MCP_BRIDGE_ADDR: %w", err)
+	}
+	if cfg.Bridge.Username = strings.TrimSpace(getenv("MAIL_MCP_BRIDGE_USERNAME")); cfg.Bridge.Username == "" {
+		fail("MAIL_MCP_BRIDGE_USERNAME is required")
+	}
+	if cfg.Bridge.Password, err = secret(getenv, "MAIL_MCP_BRIDGE_PASSWORD"); err != nil {
+		errs = append(errs, err)
+	}
+	cfg.Bridge.CAFile = getenv("MAIL_MCP_BRIDGE_CA_FILE")
+	cfg.Bridge.InsecureSkipVerify = cfg.Bridge.CAFile == ""
+	cfg.Bridge.Timeout = 10 * time.Second
+	if v := getenv("MAIL_MCP_BRIDGE_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+			fail("MAIL_MCP_BRIDGE_TIMEOUT must be a positive duration such as 10s")
+		} else {
+			cfg.Bridge.Timeout = d
+		}
+	}
+
+	primary, err := address(getenv("MAIL_MCP_PRIMARY_ADDRESS"))
+	if err != nil {
+		fail("MAIL_MCP_PRIMARY_ADDRESS: %w", err)
+	}
+	cfg.PrimaryAddress = primary
+	cfg.AllowedAddresses = []string{primary}
+	for i, raw := range strings.Split(getenv("MAIL_MCP_ALLOWED_ADDRESSES"), ",") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		a, err := address(raw)
+		if err != nil {
+			fail("MAIL_MCP_ALLOWED_ADDRESSES entry %d: %w", i+1, err)
+			continue
+		}
+		if !contains(cfg.AllowedAddresses, a) {
+			cfg.AllowedAddresses = append(cfg.AllowedAddresses, a)
+		}
+	}
+
+	if cfg.Limits.DraftWritesPerHour, err = positive(getenv, "MAIL_MCP_DRAFT_WRITES_PER_HOUR", cfg.Limits.DraftWritesPerHour); err != nil {
+		errs = append(errs, err)
+	}
+	if cfg.Limits.LabelApplicationsPerHour, err = positive(getenv, "MAIL_MCP_LABEL_APPLICATIONS_PER_HOUR", cfg.Limits.LabelApplicationsPerHour); err != nil {
+		errs = append(errs, err)
+	}
+
+	if cfg.DraftSecret, err = secret(getenv, "MAIL_MCP_DRAFT_SECRET"); err != nil {
+		errs = append(errs, err)
+	} else if len(cfg.DraftSecret) < MinTokenLength {
+		fail("MAIL_MCP_DRAFT_SECRET must be at least %d characters", MinTokenLength)
+	}
+
+	switch getenv("MAIL_MCP_DRAFT_REPLACEMENT") {
+	case "enabled":
+		cfg.DraftReplacement = true
+	case "", "disabled":
+	default:
+		fail("MAIL_MCP_DRAFT_REPLACEMENT must be enabled or disabled")
+	}
+
+	return cfg, errors.Join(errs...)
+}
+
+func or(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+// secret reads NAME, or the file named by NAME_FILE, trimming surrounding whitespace.
+func secret(getenv func(string) string, name string) (string, error) {
+	if v := getenv(name); v != "" {
+		return strings.TrimSpace(v), nil
+	}
+	path := getenv(name + "_FILE")
+	if path == "" {
+		return "", fmt.Errorf("%s or %s_FILE is required", name, name)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("%s_FILE cannot be read", name)
+	}
+	v := strings.TrimSpace(string(b))
+	if v == "" {
+		return "", fmt.Errorf("%s_FILE is empty", name)
+	}
+	return v, nil
+}
+
+// loopback accepts only a literal loopback IP with a port: Bridge must not be reached over a
+// network, and a hostname could resolve elsewhere.
+func loopback(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return errors.New("must be a loopback host:port such as 127.0.0.1:1143")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("must be a loopback IP address such as 127.0.0.1")
+	}
+	return nil
+}
+
+// address accepts a bare email address and lower-cases it.
+func address(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("is required")
+	}
+	a, err := mail.ParseAddress(raw)
+	if err != nil || a.Name != "" || a.Address != raw {
+		return "", errors.New("must be a bare email address such as me@example.com")
+	}
+	return strings.ToLower(a.Address), nil
+}
+
+func positive(getenv func(string) string, name string, def int) (int, error) {
+	v := getenv(name)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return def, fmt.Errorf("%s must be a positive integer", name)
+	}
+	return n, nil
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,19 @@
+[tools]
+go = "1.27.5"
+
+[tasks.test]
+description = "Unit and MCP-surface tests, plus vet with and without the integration tag"
+run = [
+  "go vet ./...",
+  "go vet -tags integration ./...",
+  "go test -race ./...",
+]
+
+[tasks.build]
+description = "Cross-build the static mail-mcp release binaries for linux amd64 and arm64 into dist/"
+run = """
+set -e
+for arch in amd64 arm64; do
+  CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags='-s -w' -o dist/mail-mcp-linux-$arch ./cmd/mail-mcp
+done
+"""
