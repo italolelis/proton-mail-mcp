@@ -24,6 +24,9 @@ type Config struct {
 	// DraftSecret keys the HMAC in Server draft markers. It must stay the same across
 	// restarts, or the server stops recognising the drafts it made.
 	DraftSecret string
+	// DraftReplacement enables update_draft. It stays off until the operator has verified,
+	// with the integration suite, that Server drafts survive Bridge's round trip.
+	DraftReplacement bool
 }
 
 // Bridge is the IMAP connection to Proton Mail Bridge.

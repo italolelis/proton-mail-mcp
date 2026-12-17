@@ -45,6 +45,8 @@ func liveConfig(t *testing.T) config.Config {
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
+	// The suite is what verifies the Bridge round trip, so it runs with replacement on.
+	cfg.DraftReplacement = true
 	return cfg
 }
 

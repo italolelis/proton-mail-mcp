@@ -391,3 +391,22 @@ func TestUpdateDraftRefusesWhenAnotherVersionWasEditedByTheOwner(t *testing.T) {
 		t.Errorf("%d items in Trash, want none", n)
 	}
 }
+
+func TestUpdateDraftIsRefusedUntilTheOperatorEnablesReplacement(t *testing.T) {
+	h := testkit.Start(t, func(c *config.Config) { c.DraftReplacement = false })
+	old := createDraft(t, h)
+
+	res := h.Call(t, h.Connect(t), "update_draft", map[string]any{"draft_id": old.DraftID, "body": "Revised.\n"})
+	if !res.IsError || !strings.Contains(testkit.Text(res), "replacement disabled until the Bridge round trip is verified") {
+		t.Fatalf("result = %v %q, want the replacement-disabled error", res.IsError, testkit.Text(res))
+	}
+	if recs := toolCalls(t, h); recs[len(recs)-1]["outcome"] != "forbidden" {
+		t.Errorf("audit = %v, want forbidden", recs[len(recs)-1])
+	}
+	if drafts := h.IMAP.Messages(t, "Drafts"); len(drafts) != 1 || drafts[0].Body(t) != "Hi Ana,\r\nthe numbers are attached.\r\n" {
+		t.Errorf("Drafts holds %d items, want the untouched draft", len(drafts))
+	}
+	if n := len(h.IMAP.Messages(t, "Trash")); n != 0 {
+		t.Errorf("%d items in Trash, want none", n)
+	}
+}

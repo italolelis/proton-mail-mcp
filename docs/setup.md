@@ -63,6 +63,7 @@ The binary needs no writable filesystem, no state directory and no outbound netw
 | `MAIL_MCP_ALLOWED_ADDRESSES` | primary only | Comma-separated other owner addresses drafts may use. |
 | `MAIL_MCP_DRAFT_WRITES_PER_HOUR` | `10` | Hourly budget of draft creations and replacements. |
 | `MAIL_MCP_LABEL_APPLICATIONS_PER_HOUR` | `100` | Hourly budget of Thread label applications. |
+| `MAIL_MCP_DRAFT_REPLACEMENT` | `disabled` | `enabled` turns on `update_draft`. Leave it disabled until the integration suite has shown, against your Bridge, that Server drafts keep their marker through a save and a restart (see "Replacing Server drafts"). While disabled, `update_draft` stays listed but refuses every call. |
 | `MAIL_MCP_DRAFT_SECRET` or `MAIL_MCP_DRAFT_SECRET_FILE` | required | At least 32 characters. Signs the Message-ID of every Server draft so the server can prove, after a restart, which drafts it made. Keep it stable: a new secret orphans earlier Server drafts. |
 
 `mail-mcp` writes one JSON audit record per tool call to stdout (tool, Thread ID when there is one, outcome,
@@ -168,6 +169,13 @@ To confirm on a running deployment:
 The owner sends a draft, if at all, from Proton Mail after reviewing it.
 
 ## Replacing Server drafts
+
+Replacement is off until the operator turns it on with `MAIL_MCP_DRAFT_REPLACEMENT=enabled`: a replacement moves
+the older version to Trash, so the server must first be able to recognise its own drafts through your Bridge. Run
+the integration suite (it enables replacement for its own server processes) against a disposable mailbox; when
+`TestBridgeNewDraftOwnershipAfterRestartAndReplacement` passes, the round trip is verified and you can enable it.
+Until then `update_draft` refuses every call with "draft replacement disabled until the Bridge round trip is
+verified", and agents revise by creating a new draft instead.
 
 `update_draft` saves and verifies the revision first, then moves the older version to Trash. If that move fails,
 Drafts holds two versions with the same draft ID until a repeat of the update finishes the cleanup. Because the owner

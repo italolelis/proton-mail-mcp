@@ -87,6 +87,14 @@ func Load(getenv func(string) string) (Config, error) {
 		fail("MAIL_MCP_DRAFT_SECRET must be at least %d characters", MinTokenLength)
 	}
 
+	switch getenv("MAIL_MCP_DRAFT_REPLACEMENT") {
+	case "enabled":
+		cfg.DraftReplacement = true
+	case "", "disabled":
+	default:
+		fail("MAIL_MCP_DRAFT_REPLACEMENT must be enabled or disabled")
+	}
+
 	return cfg, errors.Join(errs...)
 }
 

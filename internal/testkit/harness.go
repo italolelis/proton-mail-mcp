@@ -59,6 +59,7 @@ func Start(t testing.TB, opts ...func(*config.Config)) *Harness {
 		AllowedAddresses: []string{PrimaryAddress, AliasAddress},
 		Limits:           config.DefaultLimits(),
 		DraftSecret:      DraftSecret,
+		DraftReplacement: true,
 	}
 	for _, o := range opts {
 		o(&cfg)
