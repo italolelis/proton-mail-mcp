@@ -37,6 +37,7 @@ This first slice serves one tool, `mailbox_status`, and the `/healthz` endpoint.
 | `MAIL_MCP_ALLOWED_ADDRESSES` | primary only | Comma-separated other owner addresses drafts may use. |
 | `MAIL_MCP_DRAFT_WRITES_PER_HOUR` | `10` | Hourly budget of draft creations and replacements. |
 | `MAIL_MCP_LABEL_APPLICATIONS_PER_HOUR` | `100` | Hourly budget of Thread label applications. |
+| `MAIL_MCP_DRAFT_SECRET` or `MAIL_MCP_DRAFT_SECRET_FILE` | required | At least 32 characters. Signs the Message-ID of every Server draft so the server can prove, after a restart, which drafts it made. Keep it stable: a new secret orphans earlier Server drafts. |
 
 `mail-mcp` writes one JSON audit record per tool call to stdout (tool, Thread ID when there is one, outcome,
 duration) and a `request_rejected` record for each request without a valid token. Records never contain message
