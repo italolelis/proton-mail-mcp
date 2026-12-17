@@ -56,7 +56,10 @@ func TestRawRequestsWithoutValidTokenAreRejected(t *testing.T) {
 	}
 }
 
-func TestAuthenticatedClientDiscoversOnlyTheMailboxTools(t *testing.T) {
+// TestAuthenticatedClientDiscoversExactlyTheSevenReleaseTools pins the released registry to the
+// seven tools of the Release 1 spec: triage and drafting only, nothing that sends, deletes or
+// moves mail.
+func TestAuthenticatedClientDiscoversExactlyTheSevenReleaseTools(t *testing.T) {
 	h := testkit.Start(t)
 	cs := h.Connect(t)
 
@@ -68,12 +71,17 @@ func TestAuthenticatedClientDiscoversOnlyTheMailboxTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 	}
-	if !slices.Contains(names, "mailbox_status") {
-		t.Fatalf("tools %v do not include mailbox_status", names)
+	slices.Sort(names)
+	want := []string{
+		"create_draft",
+		"label_thread",
+		"list_threads",
+		"mailbox_status",
+		"read_thread",
+		"save_reply_draft",
+		"update_draft",
 	}
-	for _, forbidden := range []string{"send", "delete", "move", "send_message", "delete_message"} {
-		if slices.Contains(names, forbidden) {
-			t.Errorf("tool registry exposes %q", forbidden)
-		}
+	if !slices.Equal(names, want) {
+		t.Errorf("tool registry = %v, want exactly %v", names, want)
 	}
 }
