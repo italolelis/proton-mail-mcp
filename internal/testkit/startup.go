@@ -3,6 +3,7 @@ package testkit
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/italolelis/proton-mail-mcp/internal/app"
 )
@@ -17,4 +18,17 @@ func (h *Harness) RunStartup(t testing.TB) error {
 	}
 	defer a.Close()
 	return a.Startup(context.Background())
+}
+
+// RunStartupRetrying is RunStartup with the retry the deployed server uses: it keeps trying
+// every retry until the Triage labels are ensured or ctx ends, calling onErr after each
+// failed attempt. It returns nil on success and ctx's error otherwise.
+func (h *Harness) RunStartupRetrying(t testing.TB, ctx context.Context, retry time.Duration, onErr func(error)) error {
+	t.Helper()
+	a, err := app.New(h.Config, h.audit)
+	if err != nil {
+		t.Fatalf("testkit: app.New: %v", err)
+	}
+	defer a.Close()
+	return a.StartupRetrying(ctx, retry, onErr)
 }

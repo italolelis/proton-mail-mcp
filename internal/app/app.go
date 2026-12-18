@@ -71,6 +71,33 @@ func (a *App) Startup(ctx context.Context) error {
 	return labels.EnsureTriage(ctx, a.mailbox)
 }
 
+// MaxStartupRetry caps the wait between StartupRetrying attempts.
+const MaxStartupRetry = 30 * time.Second
+
+// StartupRetrying runs Startup until it succeeds or ctx ends, calling onErr after each failed
+// attempt. Waits start at retry and double up to MaxStartupRetry. In a pod, Bridge opens its
+// IMAP port some seconds after the Mail server starts, so one attempt at startup would miss it
+// and leave the Triage labels uncreated until the first label_thread. It returns nil on
+// success and ctx's error otherwise.
+func (a *App) StartupRetrying(ctx context.Context, retry time.Duration, onErr func(error)) error {
+	for {
+		err := a.Startup(ctx)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		onErr(err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retry):
+		}
+		retry = min(retry*2, MaxStartupRetry)
+	}
+}
+
 // Close releases the Bridge connection.
 func (a *App) Close() error { return a.mailbox.Close() }
 
