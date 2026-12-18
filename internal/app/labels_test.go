@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -295,6 +296,52 @@ func TestStartupWithBridgeDownFailsWithoutStoppingTheServer(t *testing.T) {
 	h.IMAP.Up()
 	if st := status(t, h); st.Access != "ok" {
 		t.Errorf("access after Bridge returns = %q, want ok", st.Access)
+	}
+}
+
+func TestStartupRetriesUntilBridgeIsUpAndThenEnsuresTriageLabels(t *testing.T) {
+	h := testkit.Start(t)
+	h.IMAP.Down()
+	failed := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- h.RunStartupRetrying(t, t.Context(), 10*time.Millisecond, func(error) {
+			select {
+			case failed <- struct{}{}:
+			default:
+			}
+		})
+	}()
+
+	select {
+	case <-failed:
+	case err := <-done:
+		t.Fatalf("startup returned %v with Bridge down, want it to keep retrying", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup never reported a failed attempt with Bridge down")
+	}
+	h.IMAP.Up()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("startup after Bridge came up: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup did not finish after Bridge came up")
+	}
+	if st := status(t, h); !slices.Equal(st.TriageLabels, mailboxTriageLabels) {
+		t.Errorf("triage_labels = %v, want %v", st.TriageLabels, mailboxTriageLabels)
+	}
+}
+
+func TestStartupRetryingStopsWhenTheServerStops(t *testing.T) {
+	h := testkit.Start(t)
+	h.IMAP.Down()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := h.RunStartupRetrying(t, ctx, 10*time.Millisecond, func(error) {}); err == nil {
+		t.Error("startup reported success with Bridge down")
 	}
 }
 

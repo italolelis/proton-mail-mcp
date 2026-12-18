@@ -37,11 +37,6 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer a.Close()
-	if err := a.Startup(context.Background()); err != nil {
-		// Bridge may still be starting; label_thread creates a missing label on demand.
-		log.Warn("could not ensure Triage labels at startup", "error", err)
-	}
-
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           a.Handler,
@@ -49,6 +44,17 @@ func run(log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Bridge may still be starting, so keep trying in the background while the server serves;
+	// label_thread creates a missing label on demand meanwhile.
+	go func() {
+		err := a.StartupRetrying(ctx, time.Second, func(err error) {
+			log.Warn("could not ensure Triage labels at startup, retrying", "error", err)
+		})
+		if err == nil {
+			log.Info("Triage labels ensured")
+		}
+	}()
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
