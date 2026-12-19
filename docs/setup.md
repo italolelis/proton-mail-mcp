@@ -369,3 +369,60 @@ running the suite.
 | Upstream session visibility | **Pending.** Expected from the Bridge v3.27.2 source (see above): a revoked session gives `auth_failed`; Proton offline keeps `ok`. | Run `TestBridgeHealthAcrossAnOutage` with `MAIL_MCP_IT_OBSERVE_HEALTH=5m`. During the window: stop and start Bridge (expect `unreachable` then `ok`); sign the account out in `bridge --cli` and back in (expect `auth_failed` then `ok`); cut the host's internet (expect `ok` throughout). |
 | Reply draft web placement | **Pending.** Assumed: it opens on its own, outside the Thread. | Run `TestBridgeReplyDraftRoundTripAfterRestart` with `MAIL_MCP_IT_KEEP_REPLY_DRAFT=1`, then open the kept draft in the Proton Mail web app (see "Reply drafts through stock Bridge"). |
 | Reply headers on append | **Pending.** Expected from the Bridge source: `In-Reply-To` and `References` dropped. | The reply test logs `reply headers kept In-Reply-To=… References=…`. |
+
+## Live suite against Proton
+
+`test/live` is the opt-in suite for the Proton backend. It runs the server as deployed against your real Proton
+**test** account and drives it only through its MCP tools. It needs the `live` build tag and `MAIL_MCP_LIVE=1`, so
+plain `go test ./...` and CI never run it. It never signs in: it restores the session you stored with `sign-in`.
+
+You need:
+
+- a Proton test account, signed in with `mail-mcp sign-in` (see "Signing in to Proton"), with the data directory
+  and session key below;
+- a test conversation in that account: a subject unique to it, at least one message received from someone else,
+  and no `Triage: FYI` label.
+
+```sh
+MAIL_MCP_LIVE=1 \
+MAIL_MCP_DATA_DIR=... MAIL_MCP_SESSION_KEY_FILE=... \
+MAIL_MCP_PRIMARY_ADDRESS=... MAIL_MCP_DRAFT_SECRET=... \
+MAIL_MCP_LIVE_SUBJECT='text unique to the test subject' \
+MAIL_MCP_LIVE_MESSAGES=3 \
+go test -tags live ./test/live/ -run TestLiveProton -v -count=1 -timeout 30m
+```
+
+`MAIL_MCP_LIVE_MESSAGES` (optional) is the number of messages Proton Mail shows in the test conversation; the suite
+fails if its Thread holds a different number. `MAIL_MCP_DRAFT_SECRET` is any string of 32 or more characters; keep it
+the same between runs. `MAIL_MCP_ALLOWED_ADDRESSES` and the limits are read as for the server.
+
+`TestLiveProton` runs two server processes in turn (a deploy and a restart) and checks Proton directly after each.
+It covers:
+
+- the stored session restoring, and again after the restart with the rotated refresh token each process saved;
+- `list_threads` and `read_thread` on the test conversation; each message carrying the Thread's `ConversationID` in
+  Proton; the read state unchanged;
+- `label_thread` adding `Triage: FYI` once;
+- `save_reply_draft` landing with the parent's `ConversationID`, and `create_draft`;
+- the Server draft marker surviving create, `update_draft` after the restart, and a second update;
+- draft bodies coming back equal apart from line endings; it logs whether Proton stores CRLF.
+
+At the end it takes `Triage: FYI` off the conversation and deletes its two drafts. Findings are logged as
+`observed: …` lines; manual steps as `MANUAL: …` lines.
+
+Manual steps:
+
+1. **Human verification**: complete it in the browser during `sign-in`. The suite cannot check it otherwise.
+2. **Reply placement**: run with `MAIL_MCP_LIVE_PAUSE=3m`. During the pause, open the test conversation in Proton
+   Mail: the Reply draft must show inside it, not as a conversation of its own.
+3. **Owner-changed drafts** (optional): run with `MAIL_MCP_LIVE_KEEP_DRAFTS=1`, which keeps the two drafts and logs
+   their IDs. In Proton Mail, edit one and delete the other. Then run
+   `MAIL_MCP_LIVE_DRAFT_IDS=<the logged IDs> go test -tags live ./test/live/ -run TestLiveOwnerTouchedDrafts -v -count=1`,
+   with the same variables. It logs whether each marker survived and what `update_draft` answers, then deletes the
+   drafts that still carry a marker. Delete any other draft starting with `mail-mcp live` by hand.
+4. **TOTP errors**: the error codes for a wrong or unfinished TOTP step come from the fake server, not from Proton.
+   Check them by hand with `sign-in` against a scratch data directory, so the stored session is untouched:
+   - type a wrong TOTP code. Expect `Proton refused the TOTP code`. A `send the TOTP code: …` message means Proton
+     answers otherwise; record it.
+   - at the TOTP prompt press Ctrl-D. Expect `sign-in cancelled`, nothing stored, and no leftover session in Proton
+     Mail's session list.
