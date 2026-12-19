@@ -88,7 +88,7 @@ type readThreadOut struct {
 }
 
 func registerThreads(ts *toolset) {
-	index := ts.deps.Index
+	index, account := ts.deps.Index, ts.deps.Account
 
 	addTool(ts, &mcp.Tool{
 		Name: "list_threads",
@@ -131,14 +131,14 @@ func registerThreads(ts *toolset) {
 			"Unread messages stay unread.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
-		return readThread(ctx, index, in.ThreadID)
+		return readThread(ctx, index, account, in.ThreadID)
 	})
 }
 
-// readThread is read_thread: the index finds the Thread, and each body is fetched and
-// decrypted only now. Any ID the index does not know, an ID of the header-based design
-// included, is "thread not found".
-func readThread(ctx context.Context, x *threadindex.Index, id string) (*mcp.CallToolResult, readThreadOut, error) {
+// readThread is read_thread: the index finds the Thread, and each body is fetched from the
+// account and decrypted only now, its unread state left as it is. Any ID the index does not
+// know, an ID of the header-based design included, is "thread not found".
+func readThread(ctx context.Context, x *threadindex.Index, account proton.Account, id string) (*mcp.CallToolResult, readThreadOut, error) {
 	t, err := x.Find(ctx, id)
 	if err != nil {
 		return nil, readThreadOut{}, mailboxError(ctx, err)
@@ -148,7 +148,7 @@ func readThread(ctx context.Context, x *threadindex.Index, id string) (*mcp.Call
 	out := readThreadOut{ThreadID: t.ID, Subject: untrustedLine(t.Subject()), Note: threadUntrustedNote}
 	for _, m := range t.Messages {
 		body := sanitize.Rendered{Text: "[message no longer in the mailbox]"}
-		full, err := x.FetchMessage(ctx, m.ID)
+		full, err := account.FetchMessage(ctx, m.ID)
 		switch {
 		case errors.Is(err, proton.ErrNotFound):
 		case err != nil:

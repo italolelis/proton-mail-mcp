@@ -8,8 +8,8 @@
 // Find wait for it up to their deadline. Nothing here changes the mailbox: unread state, labels and locations stay as
 // they are.
 //
-// Interface for the tools: New, Build, Built, Poll, CatchUp, List, Find, Drafts, FetchMessage,
-// Thread and Message.
+// Interface for the tools: New, Build, Built, Poll, CatchUp, List, Find, Drafts, Thread and
+// Message. Bodies are not the index's: the tools fetch them from the account.
 package threadindex
 
 import (
@@ -375,12 +375,6 @@ func (x *Index) Drafts(ctx context.Context, match func(externalID string) bool) 
 		}
 	}
 	return out, nil
-}
-
-// FetchMessage fetches and decrypts one message's body from the account, leaving its unread
-// state as it is; proton.ErrNotFound when the account no longer has it.
-func (x *Index) FetchMessage(ctx context.Context, id string) (proton.FullMessage, error) {
-	return x.account.FetchMessage(ctx, id)
 }
 
 // threads groups the listed messages of the conversations keep accepts. x.mu is held.
