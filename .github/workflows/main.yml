@@ -41,6 +41,10 @@ jobs:
       - name: Vet integration build
         run: go vet -tags integration ./...
 
+      # The live Proton suite never runs in CI; this only proves it still compiles.
+      - name: Vet live build
+        run: go vet -tags live ./...
+
       - name: Unit and MCP-surface tests
         run: go test -race ./...
 

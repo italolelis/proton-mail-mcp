@@ -85,6 +85,18 @@ func StartProtonAPI(t testing.TB, s *protonserver.Server, opts ...func(*config.C
 	return h
 }
 
+// ServeProton runs the Mail server on the Proton backend with cfg, wired as deployed: the real
+// Proton adapter against Proton itself, restoring the session stored in cfg's data
+// directory. As StartProtonOn, it runs the startup in the background; WaitStartupWithin
+// reports its outcome. Each call is a separate server process, so calling it again with the
+// same cfg is a restart.
+func ServeProton(t testing.TB, cfg config.Config) *Harness {
+	t.Helper()
+	h, a := serve(t, cfg)
+	h.runStartup(t, a)
+	return h
+}
+
 // runStartup runs a's startup in the background, as the deployed server does, retrying
 // until it succeeds or fails for good; WaitStartup reports its outcome.
 func (h *Harness) runStartup(t testing.TB, a *app.App) {
@@ -105,10 +117,17 @@ func (h *Harness) runStartup(t testing.TB, a *app.App) {
 // nil once it succeeded, or the error that stopped it for good.
 func (h *Harness) WaitStartup(t testing.TB) error {
 	t.Helper()
+	return h.WaitStartupWithin(t, StartupWait)
+}
+
+// WaitStartupWithin is WaitStartup waiting up to d, for a startup that builds the index of a
+// real mailbox.
+func (h *Harness) WaitStartupWithin(t testing.TB, d time.Duration) error {
+	t.Helper()
 	select {
 	case <-h.startup.done:
 		return h.startup.err
-	case <-time.After(StartupWait):
+	case <-time.After(d):
 		t.Fatal("testkit: startup did not finish")
 		return nil
 	}
