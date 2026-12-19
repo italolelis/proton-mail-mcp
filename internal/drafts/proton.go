@@ -4,6 +4,7 @@ import (
 	"context"
 	netmail "net/mail"
 	"strings"
+	"sync"
 
 	"github.com/emersion/go-message/mail"
 
@@ -20,14 +21,20 @@ import (
 // record of draft IDs is kept; the live spike (#15) showed the ExternalID survives as written.
 type ProtonService struct {
 	account    proton.Account
+	drafts     ProtonDrafts
 	codec      Codec
 	budget     quota.Budget
 	identities Identities
+	// updateMu serialises Update, so each update re-checks and writes the draft as it stands.
+	updateMu sync.Mutex
 }
 
-// NewProtonService returns a ProtonService writing to account.
-func NewProtonService(account proton.Account, codec Codec, budget quota.Budget, ids Identities) *ProtonService {
-	return &ProtonService{account: account, codec: codec, budget: budget, identities: ids}
+// NewProtonService returns a ProtonService writing to account and finding its drafts in
+// drafts.
+func NewProtonService(account proton.Account, drafts ProtonDrafts, codec Codec, budget quota.Budget,
+	ids Identities,
+) *ProtonService {
+	return &ProtonService{account: account, drafts: drafts, codec: codec, budget: budget, identities: ids}
 }
 
 // CreateNew validates req, takes one unit of the draft write budget and creates the New draft,
@@ -86,8 +93,8 @@ func asThread(t threadindex.Thread) threads.Thread {
 	return out
 }
 
-// create is the one path that saves a Server draft in the account: a fresh marker of kind,
-// stamped with env and body, as the draft's ExternalID.
+// create saves a new Server draft in the account: a fresh marker of kind, stamped with env
+// and body, as the draft's ExternalID.
 func (s *ProtonService) create(ctx context.Context, kind Kind, env envelope, body, parentID string,
 	action proton.DraftAction,
 ) (Draft, error) {
@@ -98,13 +105,24 @@ func (s *ProtonService) create(ctx context.Context, kind Kind, env envelope, bod
 	if err != nil {
 		return Draft{}, err
 	}
-	marker := s.codec.Mint(kind)
+	return s.save(ctx, s.codec.Mint(kind), env, body, func(d proton.Draft) (proton.Message, error) {
+		d.AddressID, d.ParentID, d.Action = addressID, parentID, action
+		return s.account.CreateDraft(ctx, d)
+	})
+}
+
+// save is the one path that writes a Server draft to the account: it stamps marker with env
+// and body, takes one unit of the draft write budget, writes the draft with the stamped marker
+// as its ExternalID, and checks that Proton saved the unsent draft of marker from env's
+// sender. A draft Proton saved otherwise returns an *UnverifiedError naming it.
+func (s *ProtonService) save(ctx context.Context, marker Marker, env envelope, body string,
+	write func(proton.Draft) (proton.Message, error),
+) (Draft, error) {
 	marker.Stamp = s.codec.stamp(marker.ID, env, body)
 	if !s.budget.Take() {
 		return Draft{}, ErrLimit
 	}
-	m, err := s.account.CreateDraft(ctx, proton.Draft{
-		AddressID:  addressID,
+	m, err := write(proton.Draft{
 		From:       *env.from,
 		To:         values(env.to),
 		CC:         values(env.cc),
@@ -112,8 +130,6 @@ func (s *ProtonService) create(ctx context.Context, kind Kind, env envelope, bod
 		Subject:    env.subject,
 		Body:       body,
 		ExternalID: marker.MessageID(domainOf(s.identities.Primary)),
-		ParentID:   parentID,
-		Action:     action,
 	})
 	if err != nil {
 		return Draft{}, err

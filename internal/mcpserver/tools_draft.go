@@ -40,7 +40,7 @@ func draftService(d Deps) *drafts.Service {
 // protonDraftService builds the Server draft service of the Proton backend, sharing the same
 // draft write budget.
 func protonDraftService(d Deps) *drafts.ProtonService {
-	return drafts.NewProtonService(d.Account, drafts.NewCodec(d.Config.DraftSecret), draftBudget(d), draftIdentities(d))
+	return drafts.NewProtonService(d.Account, d.Index, drafts.NewCodec(d.Config.DraftSecret), draftBudget(d), draftIdentities(d))
 }
 
 func draftBudget(d Deps) quota.Budget {
