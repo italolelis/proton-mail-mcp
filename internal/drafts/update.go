@@ -4,11 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	netmail "net/mail"
+	"net/mail"
 	"slices"
 	"strings"
-
-	"github.com/emersion/go-message/mail"
 
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
 )
@@ -113,7 +111,7 @@ func (s *Service) current(ctx context.Context, id string) (proton.Message, error
 }
 
 // keepOr is the requested list, validated, when the agent sent one, else current.
-func keepOr(field string, requested []string, current []netmail.Address, min int) ([]*mail.Address, error) {
+func keepOr(field string, requested []string, current []mail.Address, min int) ([]*mail.Address, error) {
 	if requested == nil {
 		return pointers(current), nil
 	}

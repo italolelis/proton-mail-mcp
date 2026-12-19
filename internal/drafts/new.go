@@ -2,13 +2,11 @@ package drafts
 
 import (
 	"errors"
-	netmail "net/mail"
+	"net/mail"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/emersion/go-message/mail"
 )
 
 // Input bounds for a New draft.
@@ -44,7 +42,7 @@ func (ids Identities) sender(requested string) (*mail.Address, error) {
 	if strings.TrimSpace(requested) == "" {
 		return &mail.Address{Address: ids.Primary}, nil
 	}
-	a, err := netmail.ParseAddress(requested)
+	a, err := mail.ParseAddress(requested)
 	if err != nil || a.Name != "" || hasControl(requested) {
 		return nil, invalid("from must be a bare email address")
 	}
@@ -61,7 +59,7 @@ func addressList(field string, raw []string, min int) ([]*mail.Address, error) {
 	}
 	out := make([]*mail.Address, 0, len(raw))
 	for _, r := range raw {
-		a, err := netmail.ParseAddress(r)
+		a, err := mail.ParseAddress(r)
 		if err != nil || hasControl(r) {
 			return nil, invalid(field + " contains an invalid email address")
 		}

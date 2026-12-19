@@ -1,6 +1,6 @@
 package drafts
 
-import "github.com/emersion/go-message/mail"
+import "net/mail"
 
 // envelope is everything a Server draft holds besides its marker and body: its sender,
 // recipients and subject.

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/labels"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
@@ -22,11 +22,11 @@ func (in listThreadsIn) filter() (threadindex.Filter, error) {
 		}
 	}
 	if in.Label != "" {
-		i := slices.IndexFunc(mailbox.TriageLabels, func(l string) bool { return strings.EqualFold(l, in.Label) })
+		i := slices.IndexFunc(labels.Triage, func(l string) bool { return strings.EqualFold(l, in.Label) })
 		if i < 0 {
-			return threadindex.Filter{}, errors.New("label must be one of: " + strings.Join(mailbox.TriageLabels, ", "))
+			return threadindex.Filter{}, errors.New("label must be one of: " + strings.Join(labels.Triage, ", "))
 		}
-		f.Label = mailbox.TriageLabels[i]
+		f.Label = labels.Triage[i]
 	}
 	var err error
 	if f.Since, err = parseFilterTime("since", in.Since); err != nil {

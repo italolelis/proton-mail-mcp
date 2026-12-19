@@ -11,15 +11,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
-// ErrNotTriageLabel means the label is not one of mailbox.TriageLabels. Its text is safe to
+// ErrNotTriageLabel means the label is not one of Triage. Its text is safe to
 // show an agent.
-var ErrNotTriageLabel = errors.New("label must be one of: " + strings.Join(mailbox.TriageLabels, ", "))
+var ErrNotTriageLabel = errors.New("label must be one of: " + strings.Join(Triage, ", "))
 
 // ErrLimit means the mailbox's hourly label application budget is spent. Its text is safe to
 // show an agent.
@@ -58,7 +57,7 @@ func New(f ThreadFinder, a proton.Account, b quota.Budget) *Service {
 // are returned as they are. A label the account lacks, as when the owner deleted it, is
 // created first.
 func (s *Service) Apply(ctx context.Context, threadID, label string) (Result, error) {
-	if !mailbox.IsTriageLabel(label) {
+	if !IsTriage(label) {
 		return Result{}, ErrNotTriageLabel
 	}
 	t, err := s.threads.Find(ctx, threadID)

@@ -2,16 +2,13 @@ package drafts
 
 import (
 	"context"
-	netmail "net/mail"
+	"net/mail"
 	"strings"
 	"sync"
-
-	"github.com/emersion/go-message/mail"
 
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
-	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
 // Service creates and changes Server drafts in a Proton account (ADR-0002).
@@ -56,7 +53,7 @@ func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 // reply-all) action, so Proton places it in t's conversation. It takes one unit of the draft
 // write budget.
 func (s *Service) CreateReply(ctx context.Context, t threadindex.Thread, body string, replyAll bool) (Draft, error) {
-	parent, env, err := s.identities.planReply(asThread(t), replyAll)
+	parent, env, err := s.identities.planReply(t, replyAll)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -64,31 +61,7 @@ func (s *Service) CreateReply(ctx context.Context, t threadindex.Thread, body st
 	if replyAll {
 		action = proton.ReplyAll
 	}
-	return s.create(ctx, Reply, env, body, parent.MessageID, action)
-}
-
-// asThread is t in the shape the reply rules read. A Proton reply names its parent by Proton
-// message ID, not by Message-ID, so that ID stands in for each message's MessageID.
-func asThread(t threadindex.Thread) threads.Thread {
-	out := threads.Thread{ID: t.ID}
-	for _, m := range t.Messages {
-		tm := threads.Message{
-			MessageID: m.ID,
-			ReplyTo:   pointers(m.ReplyTo),
-			To:        pointers(m.To),
-			Cc:        pointers(m.CC),
-			Subject:   m.Subject,
-			Date:      m.Time,
-			Unread:    m.Unread,
-			Sent:      m.Sent,
-		}
-		if m.From.Address != "" {
-			from := m.From
-			tm.From = &from
-		}
-		out.Messages = append(out.Messages, tm)
-	}
-	return out
+	return s.create(ctx, Reply, env, body, parent.ID, action)
 }
 
 // create saves a new Server draft in the account: a fresh marker of kind, stamped with env
@@ -158,7 +131,7 @@ func (s *Service) addressID(ctx context.Context, email string) (string, error) {
 	return "", ErrSenderNotAllowed
 }
 
-func pointers(as []netmail.Address) []*mail.Address {
+func pointers(as []mail.Address) []*mail.Address {
 	out := make([]*mail.Address, 0, len(as))
 	for i := range as {
 		a := as[i]
@@ -167,8 +140,8 @@ func pointers(as []netmail.Address) []*mail.Address {
 	return out
 }
 
-func values(as []*mail.Address) []netmail.Address {
-	out := make([]netmail.Address, 0, len(as))
+func values(as []*mail.Address) []mail.Address {
+	out := make([]mail.Address, 0, len(as))
 	for _, a := range as {
 		out = append(out, *a)
 	}
@@ -176,7 +149,7 @@ func values(as []*mail.Address) []netmail.Address {
 }
 
 // bare is as's addresses, lower-cased, without display names.
-func bare(as []netmail.Address) []string {
+func bare(as []mail.Address) []string {
 	out := []string{}
 	for _, a := range as {
 		out = append(out, strings.ToLower(a.Address))

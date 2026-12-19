@@ -21,10 +21,9 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"errors"
+	"net/mail"
 	"slices"
 	"strings"
-
-	"github.com/emersion/go-message/mail"
 )
 
 // Kind is the kind of a Server draft.
