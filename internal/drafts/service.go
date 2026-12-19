@@ -50,7 +50,7 @@ func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 
 // CreateReply creates a Reply draft answering the last incoming message of t. The Mail server,
 // not the agent, picks its sender, recipients and subject (see planReply). The draft names that message as its parent with the reply (or, with replyAll, the
-// reply-all) action, so Proton places it in t's conversation. It takes one unit of the draft
+// reply-all) action, so Proton places it in the Thread t. It takes one unit of the draft
 // write budget.
 func (s *Service) CreateReply(ctx context.Context, t threadindex.Thread, body string, replyAll bool) (Draft, error) {
 	parent, env, err := s.identities.planReply(t, replyAll)

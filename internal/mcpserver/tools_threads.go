@@ -135,7 +135,7 @@ func registerThreads(ts *toolset) {
 	})
 }
 
-// readThread is read_thread: the index finds the conversation, and each body is fetched and
+// readThread is read_thread: the index finds the Thread, and each body is fetched and
 // decrypted only now. Any ID the index does not know, an ID of the header-based design
 // included, is "thread not found".
 func readThread(ctx context.Context, x *threadindex.Index, id string) (*mcp.CallToolResult, readThreadOut, error) {
