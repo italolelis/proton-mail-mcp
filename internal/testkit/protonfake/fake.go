@@ -319,7 +319,9 @@ func (f *Fake) get(ctx context.Context, id string) (proton.FullMessage, error) {
 	if m == nil {
 		return proton.FullMessage{}, proton.ErrNotFound
 	}
-	return m.FullMessage, nil
+	out := m.FullMessage
+	out.Attachments = slices.Clone(out.Attachments)
+	return out, nil
 }
 
 // LatestEventID implements proton.Account.

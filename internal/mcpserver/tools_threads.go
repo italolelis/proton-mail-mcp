@@ -75,8 +75,9 @@ type threadMessageOut struct {
 	Body          string                `json:"body" jsonschema:"plain-text body; a link shows as its text and [link: domain]"`
 	BodyTruncated bool                  `json:"body_truncated"`
 	Attachments   []threadAttachmentOut `json:"attachments" jsonschema:"attachment metadata; content is never returned"`
-	// AttachmentsTruncated is set when the message was too large to read whole.
-	AttachmentsTruncated bool `json:"attachments_truncated" jsonschema:"true: the message was larger than the server reads, so attachments past that point are not listed and the last size may be short"`
+	// AttachmentsTruncated is set when attachments are missing from Attachments. Proton lists
+	// every attachment, so it stays false; the field keeps read_thread's output unchanged.
+	AttachmentsTruncated bool `json:"attachments_truncated" jsonschema:"true: some attachments are not listed; false when attachments is complete"`
 }
 
 type readThreadOut struct {
@@ -126,8 +127,8 @@ func registerThreads(ts *toolset) {
 		Name: "read_thread",
 		Description: "Read every message of a Thread, oldest first, as plain text. HTML is converted, links keep " +
 			"their text and show only their domain, inline images are omitted, each body is capped at about 20,000 " +
-			"characters and attachments are listed as metadata; attachments_truncated marks a message too large to list " +
-			"them all. Unread messages stay unread.",
+			"characters and attachments are listed as metadata (name, type and size), never their content. " +
+			"Unread messages stay unread.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
 		return readThread(ctx, index, in.ThreadID)
@@ -155,7 +156,9 @@ func readThread(ctx context.Context, x *threadindex.Index, id string) (*mcp.Call
 		default:
 			body = sanitize.RenderText(full.MIMEType, full.Body)
 		}
-		out.Messages = append(out.Messages, messageOut(m, body))
+		o := messageOut(m, body)
+		o.Attachments = attachmentsOut(full.Attachments)
+		out.Messages = append(out.Messages, o)
 	}
 	return nil, out, nil
 }
@@ -182,6 +185,22 @@ func messageOut(m threadindex.Message, body sanitize.Rendered) threadMessageOut 
 		o.Direction = "sent"
 	}
 	return o
+}
+
+// attachmentsOut lists a message's attachments as metadata. Inline images are part of the body
+// and omitted, as the body omits them. Proton lists every attachment with its exact size, so
+// the list is never truncated.
+func attachmentsOut(as []proton.Attachment) []threadAttachmentOut {
+	out := []threadAttachmentOut{}
+	for _, a := range as {
+		if a.Inline && strings.HasPrefix(strings.ToLower(a.MIMEType), "image/") {
+			continue
+		}
+		out = append(out, threadAttachmentOut{
+			Filename: untrustedLine(a.Name), ContentType: untrustedLine(a.MIMEType), Size: a.Size,
+		})
+	}
+	return out
 }
 
 // threadSummary describes a Thread for list_threads.

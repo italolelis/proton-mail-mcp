@@ -135,6 +135,18 @@ type FullMessage struct {
 	// MIMEType is the body's type: text/plain or text/html.
 	MIMEType string
 	Body     string
+	// Attachments are the message's attachments as Proton lists them, content left out.
+	Attachments []Attachment
+}
+
+// Attachment is one attachment's metadata. Name and MIMEType are untrusted data.
+type Attachment struct {
+	Name     string
+	MIMEType string
+	// Size is the decoded size in bytes.
+	Size int64
+	// Inline is set for a part the body displays in place, such as an embedded image.
+	Inline bool
 }
 
 // ChangeKind is what an event did to a message or label.

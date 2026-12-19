@@ -109,3 +109,29 @@ func TestAMultipartMessageIsFetchedAsItsTextPart(t *testing.T) {
 		t.Errorf("body = %q (%s), want the text/plain part", m.Body, m.MIMEType)
 	}
 }
+
+func TestFetchedMessagesListTheirAttachments(t *testing.T) {
+	s := protonserver.Start(t)
+	s.SignIn()
+	literal := "From: ann@sender.test\r\nTo: " + s.Email + "\r\nSubject: Report\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b1\r\n\r\n" +
+		"--b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSee the report.\r\n" +
+		"--b1\r\nContent-Type: application/pdf; name=\"report.pdf\"\r\n" +
+		"Content-Disposition: attachment; filename=\"report.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		"UERGLUNPTlRFTlQ=\r\n--b1--\r\n"
+	id := s.Owner().Import(literal, true, proton.InboxLabel)
+
+	m, err := s.Account().FetchMessage(context.Background(), id)
+
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if m.Body != "See the report." {
+		t.Errorf("body = %q, want the text part", m.Body)
+	}
+	// The fake server does not record attachment sizes; the live suite checks them.
+	want := []proton.Attachment{{Name: "report.pdf", MIMEType: "application/pdf"}}
+	if !slices.Equal(m.Attachments, want) {
+		t.Errorf("attachments = %+v, want %+v", m.Attachments, want)
+	}
+}
