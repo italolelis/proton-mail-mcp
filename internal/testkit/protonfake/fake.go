@@ -194,6 +194,19 @@ func (f *Fake) DraftParent(id string) (string, proton.DraftAction, bool) {
 	return m.parentID, m.action, true
 }
 
+// Drafts returns every draft with its body, oldest first.
+func (f *Fake) Drafts() []proton.FullMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []proton.FullMessage
+	for _, m := range f.messages {
+		if m.Draft {
+			out = append(out, m.FullMessage)
+		}
+	}
+	return out
+}
+
 // Addresses implements proton.Account.
 func (f *Fake) Addresses(ctx context.Context) ([]proton.Address, error) {
 	f.mu.Lock()
@@ -376,6 +389,7 @@ func applyDraft(m *proton.FullMessage, d proton.Draft) {
 	m.From = d.From
 	m.To = slices.Clone(d.To)
 	m.CC = slices.Clone(d.CC)
+	m.BCC = slices.Clone(d.BCC)
 	m.Subject = d.Subject
 	m.ExternalID = d.ExternalID
 	m.MIMEType = "text/plain"

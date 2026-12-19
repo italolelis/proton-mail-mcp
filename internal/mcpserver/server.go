@@ -17,6 +17,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/config"
 	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 	"github.com/italolelis/proton-mail-mcp/internal/threads"
@@ -35,6 +36,9 @@ type Deps struct {
 	Access access.Checker
 	Audit  *audit.Logger
 	Quota  *quota.Limiter
+
+	// Account is the Proton account; nil on the Bridge backend.
+	Account proton.Account
 }
 
 // New builds the MCP server with every tool registered.
@@ -80,6 +84,7 @@ type toolset struct {
 var protonTools = map[string]bool{
 	"mailbox_status": true,
 	"list_threads":   true,
+	"create_draft":   true,
 }
 
 // addTool registers a typed tool and makes its name known to the audit log. On the Proton

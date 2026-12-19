@@ -67,6 +67,7 @@ func template(d proton.Draft) gpa.DraftTemplate {
 		Sender:     &from,
 		ToList:     pointers(d.To),
 		CCList:     pointers(d.CC),
+		BCCList:    pointers(d.BCC),
 		Body:       d.Body,
 		MIMEType:   rfc822.TextPlain,
 		ExternalID: d.ExternalID,

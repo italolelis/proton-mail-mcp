@@ -1,7 +1,9 @@
 package app_test
 
 import (
+	"context"
 	"fmt"
+	"net/mail"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/italolelis/proton-mail-mcp/internal/config"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit"
 )
 
@@ -36,51 +39,134 @@ func newDraftArgs() map[string]any {
 }
 
 func TestCreateDraftSavesAnUnsentNewDraftFromThePrimaryAddress(t *testing.T) {
-	h := testkit.Start(t)
-	cs := h.Connect(t)
+	onEachBackend(t, func(t *testing.T, b backend, h *testkit.Harness) {
+		cs := h.Connect(t)
 
-	res := h.Call(t, cs, "create_draft", newDraftArgs())
-	if res.IsError {
-		t.Fatalf("create_draft failed: %s", testkit.Text(res))
-	}
-	var got createdDraft
-	testkit.Structured(t, res, &got)
+		res := h.Call(t, cs, "create_draft", newDraftArgs())
+		if res.IsError {
+			t.Fatalf("create_draft failed: %s", testkit.Text(res))
+		}
+		var got createdDraft
+		testkit.Structured(t, res, &got)
 
-	if got.DraftID == "" || got.Kind != "new" || !got.Unsent {
-		t.Errorf("result = %+v, want a draft_id, kind new, unsent", got)
-	}
-	if got.From != testkit.PrimaryAddress {
-		t.Errorf("from = %q, want the primary address", got.From)
-	}
-	if !slices.Equal(got.To, []string{"ana@example.org"}) || !slices.Equal(got.Cc, []string{"ben@example.org"}) ||
-		!slices.Equal(got.Bcc, []string{"cleo@example.org"}) || got.Subject != "Quarterly numbers" {
-		t.Errorf("result fields = %+v", got)
-	}
+		if got.DraftID == "" || got.Kind != "new" || !got.Unsent {
+			t.Errorf("result = %+v, want a draft_id, kind new, unsent", got)
+		}
+		if got.From != testkit.PrimaryAddress {
+			t.Errorf("from = %q, want the primary address", got.From)
+		}
+		if !slices.Equal(got.To, []string{"ana@example.org"}) || !slices.Equal(got.Cc, []string{"ben@example.org"}) ||
+			!slices.Equal(got.Bcc, []string{"cleo@example.org"}) || got.Subject != "Quarterly numbers" {
+			t.Errorf("result fields = %+v", got)
+		}
 
-	drafts := h.IMAP.Messages(t, "Drafts")
-	if len(drafts) != 1 {
-		t.Fatalf("%d messages in Drafts, want 1", len(drafts))
+		drafts := savedDrafts(t, h)
+		if len(drafts) != 1 {
+			t.Fatalf("%d drafts saved, want 1", len(drafts))
+		}
+		d := drafts[0]
+		if !d.unsent {
+			t.Error("saved draft is not an unsent draft")
+		}
+		for field, c := range map[string]struct{ got, want []string }{
+			"From": {d.from, []string{testkit.PrimaryAddress}}, "To": {d.to, []string{"ana@example.org"}},
+			"Cc": {d.cc, []string{"ben@example.org"}}, "Bcc": {d.bcc, []string{"cleo@example.org"}},
+		} {
+			if !slices.Equal(c.got, c.want) {
+				t.Errorf("%s = %v, want %v", field, c.got, c.want)
+			}
+		}
+		if d.subject != "Quarterly numbers" {
+			t.Errorf("Subject = %q", d.subject)
+		}
+		if d.body != "Hi Ana,\nthe numbers are attached.\n" {
+			t.Errorf("body = %q", d.body)
+		}
+		if !strings.HasPrefix(d.messageID, got.DraftID+".") {
+			t.Errorf("draft Message-ID %q does not carry the draft_id %q", d.messageID, got.DraftID)
+		}
+		if h.Proton != nil && (d.parentID != "" || d.action != proton.NoAction) {
+			t.Errorf("New draft created with parent %q action %v, want none", d.parentID, d.action)
+		}
+		if n := sentCount(t, h); n != 0 {
+			t.Errorf("a draft write put %d messages in Sent", n)
+		}
+	})
+}
+
+// savedDraft is a draft as the owner finds it in the mailbox.
+type savedDraft struct {
+	from, to, cc, bcc []string
+	subject           string
+	// body has LF line endings.
+	body string
+	// messageID is the draft's Message-ID without angle brackets: on Proton, its ExternalID.
+	messageID string
+	unsent    bool
+	// conversationID, parentID and action are what Proton holds for the draft; empty on
+	// Bridge.
+	conversationID, parentID string
+	action                   proton.DraftAction
+}
+
+// savedDrafts are the drafts on h's backend, oldest first.
+func savedDrafts(t *testing.T, h *testkit.Harness) []savedDraft {
+	t.Helper()
+	var out []savedDraft
+	if h.Proton != nil {
+		lower := func(as []mail.Address) []string {
+			out := []string{}
+			for _, a := range as {
+				out = append(out, strings.ToLower(a.Address))
+			}
+			return out
+		}
+		for _, m := range h.Proton.Drafts() {
+			parent, action, _ := h.Proton.DraftParent(m.ID)
+			out = append(out, savedDraft{
+				from: lower([]mail.Address{m.From}), to: lower(m.To), cc: lower(m.CC), bcc: lower(m.BCC),
+				subject: m.Subject, body: m.Body, messageID: m.ExternalID, unsent: m.Draft,
+				conversationID: m.ConversationID, parentID: parent, action: action,
+			})
+		}
+		return out
 	}
-	d := drafts[0]
-	if !d.HasFlag(`\Draft`) {
-		t.Errorf("saved message flags %v lack \\Draft", d.Flags)
+	for _, d := range h.IMAP.Messages(t, "Drafts") {
+		out = append(out, savedDraft{
+			from: d.Addresses(t, "From"), to: d.Addresses(t, "To"), cc: d.Addresses(t, "Cc"), bcc: d.Addresses(t, "Bcc"),
+			subject: d.Subject(t), body: strings.ReplaceAll(d.Body(t), "\r\n", "\n"),
+			messageID: strings.Trim(d.Header(t, "Message-Id"), "<>"), unsent: d.HasFlag(`\Draft`),
+		})
 	}
-	for field, want := range map[string][]string{
-		"From": {testkit.PrimaryAddress}, "To": {"ana@example.org"}, "Cc": {"ben@example.org"}, "Bcc": {"cleo@example.org"},
-	} {
-		if v := d.Addresses(t, field); !slices.Equal(v, want) {
-			t.Errorf("%s = %v, want %v", field, v, want)
+	return out
+}
+
+// sentCount is how many messages are in Sent on h's backend.
+func sentCount(t *testing.T, h *testkit.Harness) int {
+	t.Helper()
+	if h.Proton == nil {
+		return len(h.IMAP.Messages(t, "Sent"))
+	}
+	ms, err := h.Proton.MessagePage(context.Background(), 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, m := range ms {
+		if slices.Contains(m.LabelIDs, proton.SentLabel) {
+			n++
 		}
 	}
-	if v := d.Subject(t); v != "Quarterly numbers" {
-		t.Errorf("Subject = %q", v)
+	return n
+}
+
+// mailboxDown makes h's backend unreachable.
+func mailboxDown(h *testkit.Harness) {
+	if h.Proton != nil {
+		h.Proton.Down()
+		return
 	}
-	if d.Body(t) != "Hi Ana,\r\nthe numbers are attached.\r\n" {
-		t.Errorf("body = %q", d.Body(t))
-	}
-	if len(h.IMAP.Messages(t, "Sent")) != 0 {
-		t.Error("a draft write put something in Sent")
-	}
+	h.IMAP.Down()
 }
 
 func TestCreateDraftAcceptsAnAllowedAliasAndRejectsOtherSenders(t *testing.T) {

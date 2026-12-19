@@ -18,7 +18,6 @@ func TestProtonToolsWithoutAProtonImplementationFailClearly(t *testing.T) {
 		"read_thread":      {"thread_id": "conversation-1"},
 		"label_thread":     {"thread_id": "conversation-1", "label": "Triage: FYI"},
 		"save_reply_draft": {"thread_id": "conversation-1", "body": "Thanks"},
-		"create_draft":     {"to": []string{"ann@sender.test"}, "subject": "Hi", "body": "Hello"},
 		"update_draft":     {"draft_id": "message-1", "body": "Hello again"},
 	}
 	for tool, args := range calls {

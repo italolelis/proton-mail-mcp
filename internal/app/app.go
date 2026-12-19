@@ -96,7 +96,7 @@ func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
 			})
 		}
 		a.account, a.index = o.account, threadindex.New(o.account)
-		deps.Index = a.index
+		deps.Index, deps.Account = a.index, a.account
 		deps.Access = access.NewProton(a.account, a.index.Built)
 	} else {
 		tlsConfig, err := bridgeTLS(cfg.Bridge)
