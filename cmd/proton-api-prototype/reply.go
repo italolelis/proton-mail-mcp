@@ -4,10 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/mail"
 	"strings"
 
@@ -25,31 +23,9 @@ func reply(ctx context.Context, client *proton.Client, passphrase []byte, userKe
 		return errors.New("enter a subject to select the parent")
 	}
 
-	type conversation struct {
-		ID             string
-		ConversationID string
-	}
-	listed := make(map[string]string)
-	details := make(map[string]string)
+	seen := newConversations()
 	client.AddPostRequestHook(func(_ *resty.Client, res *resty.Response) error {
-		path := res.RawResponse.Request.URL.Path
-		if !strings.Contains(path, "/mail/v4/messages") {
-			return nil
-		}
-		var wire struct {
-			Message  conversation
-			Messages []conversation
-		}
-		if err := json.Unmarshal(res.Body(), &wire); err != nil {
-			return fmt.Errorf("decode raw message response: %w", err)
-		}
-		if res.Request.Method == http.MethodGet && wire.Message.ID != "" {
-			details[wire.Message.ID] = wire.Message.ConversationID
-		}
-		for _, msg := range wire.Messages {
-			listed[msg.ID] = msg.ConversationID
-		}
-		return nil
+		return seen.record(res.Request.Method, res.RawResponse.Request.URL.Path, res.Body())
 	})
 
 	parentID, err := findParent(ctx, client, string(subject))
@@ -60,7 +36,7 @@ func reply(ctx context.Context, client *proton.Client, passphrase []byte, userKe
 	if err != nil {
 		return fmt.Errorf("get parent: %w", err)
 	}
-	fmt.Printf("Parent ConversationID present in message list=%t, message detail=%t\n", listed[parentID] != "", details[parentID] != "")
+	fmt.Printf("Parent ConversationID present in message list=%t, message detail=%t\n", seen.listed[parentID] != "", seen.detail[parentID] != "")
 	address, err := client.GetAddress(ctx, parent.AddressID)
 	if err != nil {
 		return fmt.Errorf("get parent mailbox address: %w", err)
@@ -101,13 +77,8 @@ func reply(ctx context.Context, client *proton.Client, passphrase []byte, userKe
 	if err != nil {
 		return fmt.Errorf("re-fetch created reply draft: %w", err)
 	}
-	parentConversation := details[parentID]
-	if parentConversation == "" {
-		parentConversation = listed[parentID]
-	}
-	draftConversation := details[saved.ID]
 	fmt.Printf("Re-fetched message is a draft=%t\n", saved.IsDraft())
-	fmt.Printf("Draft ConversationID present=%t, matches parent=%t\n", draftConversation != "", draftConversation != "" && draftConversation == parentConversation)
+	fmt.Println(seen.report(parentID, saved.ID))
 	fmt.Printf("ExternalID exact on read=%t, marker preserved ignoring angle brackets=%t\n", saved.ExternalID == marker, strings.Trim(saved.ExternalID, "<>") == strings.Trim(marker, "<>"))
 	fmt.Println("Open the original conversation in Proton Mail to check that its reply draft opens there")
 	return nil
