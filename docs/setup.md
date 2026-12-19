@@ -129,9 +129,10 @@ On start the server:
 2. Listens on `MAIL_MCP_LISTEN` and logs `mail-mcp listening`. It does not wait for Proton: `/healthz` says when
    the mailbox is usable.
 3. In the background, restores the stored session, checks that every allowed address is an address of the account,
-   ensures the four Triage labels exist and builds the Thread index from the mailbox's metadata, then keeps the
-   index current from Proton's event stream. While Proton is unreachable or the session needs a sign-in it logs a
-   warning to stderr and retries, waiting up to 30 seconds between attempts, and logs `startup complete` once done.
+   builds the Thread index from the mailbox's metadata and keeps it current from Proton's event stream, then
+   ensures the four Triage labels exist. While Proton is unreachable, the session needs a sign-in or Proton refuses
+   to create a label, it logs a warning to stderr and retries, waiting up to 30 seconds between attempts, and logs
+   `startup complete` once done. Reads work as soon as the index is built, even while the labels are retried.
    An allowed address the account lacks stops the server with status 1, naming the address.
 
 `SIGTERM` or `SIGINT` drains in-flight requests for up to 10 seconds and exits 0.

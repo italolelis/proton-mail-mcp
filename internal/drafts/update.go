@@ -111,9 +111,9 @@ func (s *Service) current(ctx context.Context, id string) (proton.Message, error
 }
 
 // keepOr is the requested list, validated, when the agent sent one, else current.
-func keepOr(field string, requested []string, current []mail.Address, min int) ([]*mail.Address, error) {
+func keepOr(field string, requested []string, current []mail.Address, min int) ([]mail.Address, error) {
 	if requested == nil {
-		return pointers(current), nil
+		return slices.Clone(current), nil
 	}
 	return addressList(field, requested, min)
 }

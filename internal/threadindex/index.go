@@ -2,18 +2,20 @@
 // find calls answer without asking Proton for more than its pending changes.
 //
 // The index is built once from paged metadata (Build), then kept current from Proton's event
-// stream: every List and Find first pulls the pending events once, and Poll keeps it warm
-// between calls. Until the first build completes, List and Find wait for it up to their
-// deadline. Nothing here changes the mailbox: unread state, labels and locations stay as
+// stream: every CatchUp, List, Find and Drafts first pulls the pending events once, and Poll keeps it warm
+// between calls. Pulling runs in the background, shared by the calls waiting for it, and each
+// call waits for it only up to its own deadline. Until the first build completes, List and
+// Find wait for it up to their deadline. Nothing here changes the mailbox: unread state, labels and locations stay as
 // they are.
 //
-// Interface for the tools: New, Build, Built, Poll, List, Find, Drafts, FetchMessage, Thread and
-// Message.
+// Interface for the tools: New, Build, Built, Poll, CatchUp, List, Find, Drafts, Thread and
+// Message. Bodies are not the index's: the tools fetch them from the account.
 package threadindex
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/mail"
 	"slices"
 	"strings"
@@ -29,6 +31,13 @@ const PageSize = 150
 
 // PollInterval is how often Poll catches up on events between tool calls.
 const PollInterval = 30 * time.Second
+
+// PollTimeout bounds one background poll's wait for a catch-up.
+const PollTimeout = 20 * time.Second
+
+// CatchUpTimeout bounds one catch-up run, a rebuild on Proton's refresh request included. A
+// run is shared by the calls waiting for it, so it outlives any one call's deadline.
+const CatchUpTimeout = 2 * time.Minute
 
 // MaxBuildWait bounds how long List and Find wait for the first build when their context has
 // no deadline of its own.
@@ -50,8 +59,15 @@ type Index struct {
 	ready   chan struct{}
 	once    sync.Once
 
-	// sync serialises Build and catching up, so events apply in order.
+	// sync serialises Build and catch-up runs, so events apply in order. Only Build and the
+	// background catch-up runs take it, never a tool call.
 	sync sync.Mutex
+
+	// flightMu guards flight, the catch-up run in progress, if any. tickets numbers the
+	// catch-up requests; a run serves every request numbered up to its covers.
+	flightMu sync.Mutex
+	flight   *catchUpRun
+	tickets  atomic.Uint64
 
 	mu       sync.RWMutex
 	messages map[string]proton.Message
@@ -133,15 +149,18 @@ func (x *Index) Poll(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 			if x.Built() {
-				_ = x.catchUp(ctx)
+				pctx, cancel := context.WithTimeout(ctx, PollTimeout)
+				_ = x.catchUp(pctx)
+				cancel()
 			}
 		}
 	}
 }
 
-// fresh makes the index ready to answer a tool call: it waits for the first build up to ctx's
-// deadline (MaxBuildWait without one), then pulls the pending events once.
-func (x *Index) fresh(ctx context.Context) error {
+// CatchUp makes the index ready to answer a tool call: it waits for the first build up to
+// ctx's deadline (MaxBuildWait without one), then pulls the pending events once. List, Find
+// and Drafts call it themselves; a tool that uses none of them calls it before it answers.
+func (x *Index) CatchUp(ctx context.Context) error {
 	if !x.Built() {
 		// While the first build runs, a broken session or an unreachable Proton is the
 		// answer, not a wait that cannot end well.
@@ -162,8 +181,53 @@ func (x *Index) fresh(ctx context.Context) error {
 	return x.catchUp(ctx)
 }
 
-// catchUp applies every pending event; on Proton's refresh request it builds again.
+// catchUpRun is one catch-up in progress, shared by the calls that wait for it.
+type catchUpRun struct {
+	done chan struct{}
+	err  error
+	// covers is the last catch-up request issued when the run started: the run sees every
+	// change made before those requests.
+	covers uint64
+}
+
+// catchUp brings the index up to every change made before it was called. It waits for a run
+// that started after the call, or starts one, but never past ctx: the run continues in the
+// background, bounded by CatchUpTimeout, and the call ends with proton.ErrUnavailable.
 func (x *Index) catchUp(ctx context.Context) error {
+	ticket := x.tickets.Add(1)
+	for {
+		x.flightMu.Lock()
+		r := x.flight
+		if r == nil {
+			r = &catchUpRun{done: make(chan struct{}), covers: x.tickets.Load()}
+			x.flight = r
+			go x.run(r)
+		}
+		x.flightMu.Unlock()
+		select {
+		case <-r.done:
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", proton.ErrUnavailable, ctx.Err())
+		}
+		if r.covers >= ticket {
+			return r.err
+		}
+	}
+}
+
+// run performs one catch-up run and releases those waiting for it.
+func (x *Index) run(r *catchUpRun) {
+	ctx, cancel := context.WithTimeout(context.Background(), CatchUpTimeout)
+	defer cancel()
+	r.err = x.pull(ctx)
+	x.flightMu.Lock()
+	x.flight = nil
+	x.flightMu.Unlock()
+	close(r.done)
+}
+
+// pull applies every pending event; on Proton's refresh request it builds again.
+func (x *Index) pull(ctx context.Context) error {
 	x.sync.Lock()
 	defer x.sync.Unlock()
 	x.mu.RLock()
@@ -210,12 +274,12 @@ func (x *Index) apply(ev proton.Events) {
 	}
 }
 
-// Message is one message of a Thread: its metadata, and whether the owner sent it.
+// Message is one message of a Thread: its metadata, and whether the owner wrote it.
 type Message struct {
 	proton.Message
-	// Sent is set when the owner wrote the message: Proton marks it sent, it carries the Sent
-	// label, or it is from one of the account's addresses.
-	Sent bool
+	// FromOwner is set when the owner wrote the message: Proton marks it sent, it carries the
+	// Sent label, or it is from one of the account's addresses.
+	FromOwner bool
 }
 
 // Thread is one Proton conversation: the messages Proton Mail shows in it, received and sent,
@@ -257,7 +321,7 @@ type Filter struct {
 // List returns up to limit Threads with a message matching f, most recently active first.
 // Each Thread holds all its messages, not only the matching ones.
 func (x *Index) List(ctx context.Context, f Filter, limit int) ([]Thread, error) {
-	if err := x.fresh(ctx); err != nil {
+	if err := x.CatchUp(ctx); err != nil {
 		return nil, err
 	}
 	x.mu.RLock()
@@ -284,7 +348,7 @@ func (x *Index) List(ctx context.Context, f Filter, limit int) ([]Thread, error)
 
 // Find returns the Thread id; ErrNotFound when the index holds none of its messages.
 func (x *Index) Find(ctx context.Context, id string) (Thread, error) {
-	if err := x.fresh(ctx); err != nil {
+	if err := x.CatchUp(ctx); err != nil {
 		return Thread{}, err
 	}
 	x.mu.RLock()
@@ -299,7 +363,7 @@ func (x *Index) Find(ctx context.Context, id string) (Thread, error) {
 // Drafts returns the account's drafts whose ExternalID match accepts, Trash left out, after
 // catching up on pending changes.
 func (x *Index) Drafts(ctx context.Context, match func(externalID string) bool) ([]proton.Message, error) {
-	if err := x.fresh(ctx); err != nil {
+	if err := x.CatchUp(ctx); err != nil {
 		return nil, err
 	}
 	x.mu.RLock()
@@ -311,12 +375,6 @@ func (x *Index) Drafts(ctx context.Context, match func(externalID string) bool) 
 		}
 	}
 	return out, nil
-}
-
-// FetchMessage fetches and decrypts one message's body from the account, leaving its unread
-// state as it is; proton.ErrNotFound when the account no longer has it.
-func (x *Index) FetchMessage(ctx context.Context, id string) (proton.FullMessage, error) {
-	return x.account.FetchMessage(ctx, id)
 }
 
 // threads groups the listed messages of the conversations keep accepts. x.mu is held.
@@ -341,9 +399,9 @@ func (x *Index) threads(keep func(conv string) bool) []Thread {
 }
 
 func (x *Index) message(m proton.Message) Message {
-	sent := m.Sent || slices.Contains(m.LabelIDs, proton.SentLabel) ||
+	fromOwner := m.Sent || slices.Contains(m.LabelIDs, proton.SentLabel) ||
 		slices.Contains(m.LabelIDs, proton.AllSentLabel) || x.owner[strings.ToLower(m.From.Address)]
-	return Message{Message: m, Sent: sent}
+	return Message{Message: m, FromOwner: fromOwner}
 }
 
 // labelIDs are the IDs of the labels called name. x.mu is held.
@@ -353,7 +411,7 @@ func (x *Index) labelIDs(name string) []string {
 	}
 	var out []string
 	for _, l := range x.labels {
-		if l.Kind == proton.KindLabel && l.Name == name {
+		if l.IsLabelNamed(name) {
 			out = append(out, l.ID)
 		}
 	}

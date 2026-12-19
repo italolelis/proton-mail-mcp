@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/italolelis/proton-mail-mcp/internal/sanitize"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
@@ -48,7 +49,7 @@ func (ids Identities) planReply(t threadindex.Thread, replyAll bool) (threadinde
 func lastIncoming(t threadindex.Thread) (threadindex.Message, bool) {
 	for i := len(t.Messages) - 1; i >= 0; i-- {
 		m := t.Messages[i]
-		if !m.Sent && m.ID != "" && m.From.Address != "" {
+		if !m.FromOwner && m.ID != "" && m.From.Address != "" {
 			return m, true
 		}
 	}
@@ -66,7 +67,7 @@ func (ids Identities) receiver(m threadindex.Message) (*mail.Address, bool) {
 }
 
 // replyTargets are m's Reply-To addresses, else its From, without the owner's addresses.
-func (ids Identities) replyTargets(m threadindex.Message) []*mail.Address {
+func (ids Identities) replyTargets(m threadindex.Message) []mail.Address {
 	if to := ids.clean(m.ReplyTo, nil); len(to) > 0 {
 		return to
 	}
@@ -75,7 +76,7 @@ func (ids Identities) replyTargets(m threadindex.Message) []*mail.Address {
 
 // otherParticipants are every address in t's From, Reply-To, To and Cc that is not in direct and
 // not the owner's.
-func (ids Identities) otherParticipants(t threadindex.Thread, direct []*mail.Address) []*mail.Address {
+func (ids Identities) otherParticipants(t threadindex.Thread, direct []mail.Address) []mail.Address {
 	var all []mail.Address
 	for _, m := range t.Messages {
 		all = slices.Concat(all, []mail.Address{m.From}, m.ReplyTo, m.To, m.CC)
@@ -85,7 +86,7 @@ func (ids Identities) otherParticipants(t threadindex.Thread, direct []*mail.Add
 
 // clean returns the valid, unique bare addresses of list that are neither in exclude nor the
 // owner's.
-func (ids Identities) clean(list []mail.Address, exclude []*mail.Address) []*mail.Address {
+func (ids Identities) clean(list []mail.Address, exclude []mail.Address) []mail.Address {
 	skip := map[string]bool{}
 	for _, a := range ids.Allowed {
 		skip[strings.ToLower(a)] = true
@@ -94,7 +95,7 @@ func (ids Identities) clean(list []mail.Address, exclude []*mail.Address) []*mai
 	for _, a := range exclude {
 		skip[strings.ToLower(a.Address)] = true
 	}
-	var out []*mail.Address
+	var out []mail.Address
 	for _, a := range list {
 		if a.Address == "" || hasControl(a.Address) {
 			continue
@@ -108,19 +109,14 @@ func (ids Identities) clean(list []mail.Address, exclude []*mail.Address) []*mai
 			continue
 		}
 		skip[addr] = true
-		out = append(out, &mail.Address{Address: addr})
+		out = append(out, mail.Address{Address: addr})
 	}
 	return out
 }
 
 // replySubject is the parent's subject as one line with exactly one "Re: " prefix.
 func replySubject(parent string) string {
-	s := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if r < ' ' || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, parent)), " ")
+	s := sanitize.OneLine(parent)
 	for {
 		rest, ok := cutReplyPrefix(s)
 		if !ok {

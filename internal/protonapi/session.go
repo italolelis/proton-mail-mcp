@@ -58,6 +58,16 @@ func NewSessionStore(dir string, key []byte) *SessionStore {
 	return &SessionStore{path: filepath.Join(dir, SessionFile), aead: aead}
 }
 
+// OpenSessionStore returns the store for the session in dir, sealed with the key read from
+// keyFile (see ReadKey).
+func OpenSessionStore(dir, keyFile string) (*SessionStore, error) {
+	key, err := ReadKey(keyFile)
+	if err != nil {
+		return nil, err
+	}
+	return NewSessionStore(dir, key), nil
+}
+
 // ReadKey reads a session key file: exactly KeySize raw bytes, or their standard base64
 // encoding (surrounding whitespace ignored).
 func ReadKey(path string) ([]byte, error) {

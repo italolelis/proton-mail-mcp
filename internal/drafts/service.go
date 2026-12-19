@@ -50,7 +50,7 @@ func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 
 // CreateReply creates a Reply draft answering the last incoming message of t. The Mail server,
 // not the agent, picks its sender, recipients and subject (see planReply). The draft names that message as its parent with the reply (or, with replyAll, the
-// reply-all) action, so Proton places it in t's conversation. It takes one unit of the draft
+// reply-all) action, so Proton places it in the Thread t. It takes one unit of the draft
 // write budget.
 func (s *Service) CreateReply(ctx context.Context, t threadindex.Thread, body string, replyAll bool) (Draft, error) {
 	parent, env, err := s.identities.planReply(t, replyAll)
@@ -95,9 +95,9 @@ func (s *Service) save(ctx context.Context, marker Marker, env envelope, body st
 	}
 	m, err := write(proton.Draft{
 		From:       *env.from,
-		To:         values(env.to),
-		CC:         values(env.cc),
-		BCC:        values(env.bcc),
+		To:         env.to,
+		CC:         env.cc,
+		BCC:        env.bcc,
 		Subject:    env.subject,
 		Body:       body,
 		ExternalID: marker.MessageID(domainOf(s.identities.Primary)),
@@ -129,23 +129,6 @@ func (s *Service) addressID(ctx context.Context, email string) (string, error) {
 		}
 	}
 	return "", ErrSenderNotAllowed
-}
-
-func pointers(as []mail.Address) []*mail.Address {
-	out := make([]*mail.Address, 0, len(as))
-	for i := range as {
-		a := as[i]
-		out = append(out, &a)
-	}
-	return out
-}
-
-func values(as []*mail.Address) []mail.Address {
-	out := make([]mail.Address, 0, len(as))
-	for _, a := range as {
-		out = append(out, *a)
-	}
-	return out
 }
 
 // bare is as's addresses, lower-cased, without display names.

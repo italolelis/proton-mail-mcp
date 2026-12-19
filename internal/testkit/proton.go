@@ -39,6 +39,18 @@ func Start(t testing.TB, opts ...func(*config.Config)) *Harness {
 // adjust the configuration before the server starts.
 func StartOn(t testing.TB, account *protonfake.Fake, opts ...func(*config.Config)) *Harness {
 	t.Helper()
+	return startOn(t, account, nil, opts...)
+}
+
+// StartOnWithCallTimeout is StartOn with every tool call that brings no deadline of its own
+// bounded by d, so a test can watch a call end at that deadline.
+func StartOnWithCallTimeout(t testing.TB, account *protonfake.Fake, d time.Duration, opts ...func(*config.Config)) *Harness {
+	t.Helper()
+	return startOn(t, account, []app.Option{app.WithCallTimeout(d)}, opts...)
+}
+
+func startOn(t testing.TB, account *protonfake.Fake, appOpts []app.Option, opts ...func(*config.Config)) *Harness {
+	t.Helper()
 	cfg := config.Config{
 		Token:            Token,
 		PrimaryAddress:   PrimaryAddress,
@@ -49,7 +61,7 @@ func StartOn(t testing.TB, account *protonfake.Fake, opts ...func(*config.Config
 	for _, o := range opts {
 		o(&cfg)
 	}
-	h, a := serve(t, cfg, app.WithProtonAccount(account))
+	h, a := serve(t, cfg, append(appOpts, app.WithProtonAccount(account))...)
 	h.Proton = account
 	h.runStartup(t, a)
 	return h

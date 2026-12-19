@@ -7,6 +7,7 @@ package protonfake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -25,18 +26,24 @@ type Fake struct {
 	down      bool
 	signedOut bool
 	// hold, when not nil, blocks MessagePage until it is closed.
-	hold      chan struct{}
-	addresses []proton.Address
-	labels    []proton.Label
-	messages  []*message
-	events    []event
-	nextID    int
+	hold chan struct{}
+	// holdEvents, when not nil, blocks EventsSince until it is closed; heldEvents counts
+	// the calls it blocks now.
+	holdEvents chan struct{}
+	heldEvents int
+	addresses  []proton.Address
+	labels     []proton.Label
+	messages   []*message
+	events     []event
+	nextID     int
 	// bodyFetches counts FetchMessage calls.
 	bodyFetches int
 	// labelRequests counts LabelMessages calls.
 	labelRequests int
 	// refresh makes the next EventsSince ask the client to reload everything.
 	refresh bool
+	// refuseLabels makes CreateLabel fail as Proton refusing the request would.
+	refuseLabels bool
 }
 
 type message struct {
@@ -96,6 +103,34 @@ func (f *Fake) ReleaseMetadata() {
 		}
 	})
 }
+
+// HoldEvents blocks every EventsSince call until ReleaseEvents or the call's context ends, so
+// a test can observe the Mail server while Proton does not answer.
+func (f *Fake) HoldEvents() { f.set(func() { f.holdEvents = make(chan struct{}) }) }
+
+// ReleaseEvents lets held and later EventsSince calls through.
+func (f *Fake) ReleaseEvents() {
+	f.set(func() {
+		if f.holdEvents != nil {
+			close(f.holdEvents)
+			f.holdEvents = nil
+		}
+	})
+}
+
+// HeldEvents is how many EventsSince calls HoldEvents blocks now.
+func (f *Fake) HeldEvents() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.heldEvents
+}
+
+// RefuseLabels makes every CreateLabel fail as a request Proton refuses would, such as one
+// over the account's label limit, until AllowLabels.
+func (f *Fake) RefuseLabels() { f.set(func() { f.refuseLabels = true }) }
+
+// AllowLabels ends RefuseLabels.
+func (f *Fake) AllowLabels() { f.set(func() { f.refuseLabels = false }) }
 
 // AddAddress adds an address to the account.
 func (f *Fake) AddAddress(email string) proton.Address {
@@ -254,8 +289,11 @@ func (f *Fake) CreateLabel(ctx context.Context, name string) (proton.Label, erro
 	if err := f.check(ctx); err != nil {
 		return proton.Label{}, err
 	}
+	if f.refuseLabels {
+		return proton.Label{}, errors.New("protonfake: Proton refused to create the label")
+	}
 	for _, l := range f.labels {
-		if l.Kind == proton.KindLabel && l.Name == name {
+		if l.IsLabelNamed(name) {
 			return proton.Label{}, fmt.Errorf("protonfake: a label named %q already exists", name)
 		}
 	}
@@ -319,7 +357,9 @@ func (f *Fake) get(ctx context.Context, id string) (proton.FullMessage, error) {
 	if m == nil {
 		return proton.FullMessage{}, proton.ErrNotFound
 	}
-	return m.FullMessage, nil
+	out := m.FullMessage
+	out.Attachments = slices.Clone(out.Attachments)
+	return out, nil
 }
 
 // LatestEventID implements proton.Account.
@@ -335,6 +375,16 @@ func (f *Fake) LatestEventID(ctx context.Context) (string, error) {
 // EventsSince implements proton.Account.
 func (f *Fake) EventsSince(ctx context.Context, since string) (proton.Events, error) {
 	f.mu.Lock()
+	if hold := f.holdEvents; hold != nil {
+		f.heldEvents++
+		f.mu.Unlock()
+		select {
+		case <-hold:
+		case <-ctx.Done():
+		}
+		f.mu.Lock()
+		f.heldEvents--
+	}
 	defer f.mu.Unlock()
 	if err := f.check(ctx); err != nil {
 		return proton.Events{}, err

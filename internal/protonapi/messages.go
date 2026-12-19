@@ -60,7 +60,10 @@ func (a *Account) FetchMessage(ctx context.Context, id string) (proton.FullMessa
 		if err != nil {
 			return fmt.Errorf("read the body of message %s: %w", id, err)
 		}
-		out = proton.FullMessage{Message: toMessage(m.MessageMetadata, conv), MIMEType: mimeType, Body: text}
+		out = proton.FullMessage{
+			Message: toMessage(m.MessageMetadata, conv), MIMEType: mimeType, Body: text,
+			Attachments: attachments(m.Attachments),
+		}
 		return nil
 	})
 	return out, err
@@ -109,6 +112,17 @@ func addresses(as []*mail.Address) []mail.Address {
 		if a != nil {
 			out = append(out, *a)
 		}
+	}
+	return out
+}
+
+// attachments is the metadata of a message's attachments as Proton lists them.
+func attachments(as []gpa.Attachment) []proton.Attachment {
+	out := make([]proton.Attachment, 0, len(as))
+	for _, a := range as {
+		out = append(out, proton.Attachment{
+			Name: a.Name, MIMEType: string(a.MIMEType), Size: a.Size, Inline: a.Disposition == gpa.InlineDisposition,
+		})
 	}
 	return out
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/italolelis/proton-mail-mcp/internal/labels"
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
 // State is the mailbox-access state.
@@ -70,18 +71,28 @@ func New(account proton.Account, built func() bool) *Assessor {
 // Assess implements Checker.
 func (a *Assessor) Assess(ctx context.Context) Assessment {
 	ls, err := a.account.Labels(ctx)
-	res := Assessment{State: Error, TriageLabels: []string{}, Note: Note}
-	switch {
-	case err == nil:
+	res := Assessment{State: StateOf(err), TriageLabels: []string{}, Note: Note}
+	if err == nil {
 		res.TriageLabels = labels.ExistingTriage(ls)
-		res.State = OK
 		if !a.built() {
 			res.State = IndexBuilding
 		}
-	case errors.Is(err, proton.ErrSignInNeeded):
-		res.State = SignInNeeded
-	case errors.Is(err, proton.ErrUnavailable):
-		res.State = Unreachable
 	}
 	return res
+}
+
+// StateOf is the access state an error of the Proton account or the Thread index stands for:
+// OK for nil, SignInNeeded, Unreachable or IndexBuilding for theirs, Error for any other.
+func StateOf(err error) State {
+	switch {
+	case err == nil:
+		return OK
+	case errors.Is(err, proton.ErrSignInNeeded):
+		return SignInNeeded
+	case errors.Is(err, proton.ErrUnavailable):
+		return Unreachable
+	case errors.Is(err, threadindex.ErrBuilding):
+		return IndexBuilding
+	}
+	return Error
 }

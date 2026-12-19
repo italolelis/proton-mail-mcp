@@ -91,6 +91,10 @@ type Label struct {
 	Kind LabelKind
 }
 
+// IsLabelNamed reports whether l is a user label called name: a folder or system location of
+// that name is not one.
+func (l Label) IsLabelNamed(name string) bool { return l.Kind == KindLabel && l.Name == name }
+
 // Proton's fixed system label IDs that the Mail server relies on.
 const (
 	InboxLabel     = "0"
@@ -135,6 +139,18 @@ type FullMessage struct {
 	// MIMEType is the body's type: text/plain or text/html.
 	MIMEType string
 	Body     string
+	// Attachments are the message's attachments as Proton lists them, content left out.
+	Attachments []Attachment
+}
+
+// Attachment is one attachment's metadata. Name and MIMEType are untrusted data.
+type Attachment struct {
+	Name     string
+	MIMEType string
+	// Size is the decoded size in bytes.
+	Size int64
+	// Inline is set for a part the body displays in place, such as an embedded image.
+	Inline bool
 }
 
 // ChangeKind is what an event did to a message or label.
@@ -183,7 +199,6 @@ const (
 	NoAction DraftAction = iota
 	Reply
 	ReplyAll
-	Forward
 )
 
 // Draft is the content of a draft to create or update.

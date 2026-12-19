@@ -104,7 +104,7 @@ func (s *Service) labelID(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	for _, l := range ls {
-		if l.Kind == proton.KindLabel && l.Name == name {
+		if l.IsLabelNamed(name) {
 			return l.ID, nil
 		}
 	}

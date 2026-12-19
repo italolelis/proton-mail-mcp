@@ -18,15 +18,9 @@ func IsTriage(name string) bool { return slices.Contains(Triage, name) }
 // canonical order. Only labels count: a folder or system location that shares a Triage
 // label's name is not one.
 func ExistingTriage(ls []proton.Label) []string {
-	present := map[string]bool{}
-	for _, l := range ls {
-		if l.Kind == proton.KindLabel {
-			present[l.Name] = true
-		}
-	}
 	out := []string{}
 	for _, name := range Triage {
-		if present[name] {
+		if slices.ContainsFunc(ls, func(l proton.Label) bool { return l.IsLabelNamed(name) }) {
 			out = append(out, name)
 		}
 	}

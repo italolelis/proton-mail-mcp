@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/italolelis/proton-mail-mcp/internal/labels"
+	"github.com/italolelis/proton-mail-mcp/internal/sanitize"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
@@ -59,10 +60,8 @@ func checkFilterText(name, v string) error {
 	if len(v) > maxFilterText {
 		return errors.New(name + " must be at most 256 bytes")
 	}
-	for _, r := range v {
-		if r < ' ' || r == 0x7f {
-			return errors.New(name + " must not contain control characters")
-		}
+	if strings.ContainsFunc(v, sanitize.IsControl) {
+		return errors.New(name + " must not contain control characters")
 	}
 	return nil
 }

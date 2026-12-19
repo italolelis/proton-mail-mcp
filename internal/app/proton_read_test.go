@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,5 +148,40 @@ func TestProtonReadThreadReportsALostSessionAndAnUnreachableProton(t *testing.T)
 		if r["tool"] == "read_thread" && r["outcome"] != "backend_unavailable" {
 			t.Errorf("record %v, want backend_unavailable", r)
 		}
+	}
+}
+
+func TestProtonReadThreadListsAttachmentsAsMetadataAndOmitsInlineImages(t *testing.T) {
+	h := start(t)
+	h.Proton.AddMessage(proton.FullMessage{
+		Message: proton.Message{
+			ConversationID: "conversation-report", ExternalID: "report-1@sender.test",
+			From: address(t, "ann@sender.test"), To: addresses(t, testkit.PrimaryAddress), Subject: "Report",
+			LabelIDs: []string{proton.InboxLabel, proton.AllMailLabel}, Time: day(1),
+		},
+		MIMEType: "text/html",
+		Body:     `<p>See the report.</p><img src="cid:logo">`,
+		Attachments: []proton.Attachment{
+			{Name: "report.pdf", MIMEType: "application/pdf", Size: 48213},
+			{Name: "logo.png", MIMEType: "image/png", Size: 812, Inline: true},
+			{Name: "notes\r\n.txt", MIMEType: "text/plain", Size: 12, Inline: true},
+		},
+	})
+
+	got := readThread(t, h, "conversation-report")
+
+	if len(got.Messages) != 1 {
+		t.Fatalf("messages = %+v, want the one message", got.Messages)
+	}
+	m := got.Messages[0]
+	want := []attachmentOut{
+		{Filename: "report.pdf", ContentType: "application/pdf", Size: 48213},
+		{Filename: "notes .txt", ContentType: "text/plain", Size: 12},
+	}
+	if !slices.Equal(m.Attachments, want) {
+		t.Errorf("attachments = %+v, want %+v (inline image omitted, names on one line)", m.Attachments, want)
+	}
+	if m.AttachmentsTruncated == nil || *m.AttachmentsTruncated {
+		t.Errorf("attachments_truncated = %v, want false: Proton lists every attachment", m.AttachmentsTruncated)
 	}
 }

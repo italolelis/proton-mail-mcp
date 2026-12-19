@@ -53,17 +53,17 @@ func (ids Identities) sender(requested string) (*mail.Address, error) {
 	return &mail.Address{Address: addr}, nil
 }
 
-func addressList(field string, raw []string, min int) ([]*mail.Address, error) {
+func addressList(field string, raw []string, min int) ([]mail.Address, error) {
 	if len(raw) < min {
 		return nil, invalid(field + " needs at least one address")
 	}
-	out := make([]*mail.Address, 0, len(raw))
+	out := make([]mail.Address, 0, len(raw))
 	for _, r := range raw {
 		a, err := mail.ParseAddress(r)
 		if err != nil || hasControl(r) {
 			return nil, invalid(field + " contains an invalid email address")
 		}
-		out = append(out, &mail.Address{Name: a.Name, Address: a.Address})
+		out = append(out, mail.Address{Name: a.Name, Address: a.Address})
 	}
 	return out, nil
 }

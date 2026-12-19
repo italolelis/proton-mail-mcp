@@ -40,13 +40,19 @@ func draftService(d Deps) *drafts.Service {
 }
 
 func registerCreateDraft(ts *toolset) {
-	create := draftService(ts.deps).CreateNew
+	create, index := draftService(ts.deps).CreateNew, ts.deps.Index
 	addTool(ts, &mcp.Tool{
 		Name: "create_draft",
 		Description: "Save an unsent New draft (one that starts a new Thread) in Drafts for the owner to review. " +
 			"It is never sent. from defaults to the primary address and must be one of the owner's allowed addresses. " +
 			"Each call counts toward the hourly draft write limit.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createDraftIn) (*mcp.CallToolResult, draftOut, error) {
+		// A New draft needs nothing from the index, so it does not wait for the first build.
+		if index.Built() {
+			if err := index.CatchUp(ctx); err != nil {
+				return nil, draftOut{}, mailboxError(ctx, err)
+			}
+		}
 		d, err := create(ctx, drafts.NewDraft{
 			From: in.From, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body,
 		})

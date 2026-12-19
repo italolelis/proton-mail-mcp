@@ -6,7 +6,7 @@ import "net/mail"
 // recipients and subject.
 type envelope struct {
 	from        *mail.Address
-	to, cc, bcc []*mail.Address
+	to, cc, bcc []mail.Address
 	subject     string
 }
 
