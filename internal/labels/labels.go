@@ -4,6 +4,9 @@
 // Bridge's Labels/ namespace, which adds the Proton label and leaves the message's folder and
 // other labels alone. Messages already in the label mailbox are skipped, so a repeated or
 // retried call only does the work that is still missing.
+//
+// On the Proton backend, ProtonService adds the Proton label to the messages of the Thread
+// that lack it in one request, with the same rules and budget.
 package labels
 
 import (
