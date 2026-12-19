@@ -119,6 +119,24 @@ func loadBridge(getenv func(string) string, b *Bridge) []error {
 	return errs
 }
 
+// SignIn is what the sign-in command needs: where the Proton session is stored and the key
+// that seals it.
+type SignIn struct {
+	DataDir        string
+	SessionKeyFile string
+}
+
+// LoadSignIn reads the sign-in command's settings, MAIL_MCP_DATA_DIR and
+// MAIL_MCP_SESSION_KEY_FILE, under the same rules as the Proton backend's. It needs none of
+// the server's other settings.
+func LoadSignIn(getenv func(string) string) (SignIn, error) {
+	var cfg Config
+	if err := errors.Join(loadProton(getenv, &cfg)...); err != nil {
+		return SignIn{}, err
+	}
+	return SignIn{DataDir: cfg.DataDir, SessionKeyFile: cfg.SessionKeyFile}, nil
+}
+
 // loadProton reads the Proton session settings, which only the Proton backend uses.
 func loadProton(getenv func(string) string, cfg *Config) []error {
 	var errs []error

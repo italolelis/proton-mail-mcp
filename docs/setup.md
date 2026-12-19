@@ -156,6 +156,51 @@ On start the server:
 
 `SIGTERM` or `SIGINT` drains in-flight requests for up to 10 seconds and exits 0.
 
+## Signing in to Proton (Proton backend)
+
+With `MAIL_MCP_BACKEND=proton` the server never logs in by itself: it restores a session the mailbox owner stored
+once with the `sign-in` subcommand of the same binary. Run it interactively, with the same `MAIL_MCP_DATA_DIR` and
+`MAIL_MCP_SESSION_KEY_FILE` as the server; it needs none of the server's other settings.
+
+```sh
+MAIL_MCP_DATA_DIR=/data \
+MAIL_MCP_SESSION_KEY_FILE=/run/secrets/mail-mcp-session-key \
+./mail-mcp sign-in
+```
+
+In a cluster, run it as a one-off pod with a terminal attached that mounts the server's data volume and session
+key secret, for example `kubectl run mail-mcp-sign-in -it --rm --restart=Never --image=ghcr.io/italolelis/proton-mail-mcp:<tag> --overrides=<pod spec with the volume, the secret and the two variables> -- sign-in`.
+The image's entrypoint is the binary, so the argument is just `sign-in`. The data directory must be writable by
+the image's user (uid 65532).
+
+It asks, on the terminal, for:
+
+1. the Proton username;
+2. the password (not echoed);
+3. the current TOTP code, if the account has two-factor authentication;
+4. the mailbox password, if the account uses two-password mode.
+
+If Proton asks for human verification, it prints a `https://verify.proton.me/...` URL. Open it in any browser,
+solve the challenge, then press ENTER: the sign-in is retried with the challenge's token (and asks for a fresh TOTP
+code). Proton may ask up to three times.
+
+On success it prints `Signed in.`, stores the sealed session as `proton-session` in the data directory and exits 0.
+A running server picks the new session up on its next request, without a restart. Signing in again replaces the
+stored session; do so whenever `mailbox_status` or `/healthz` reports `sign_in_needed`.
+
+It fails with status 1, a one-line reason on stderr and nothing stored when:
+
+| Message | Cause |
+|---|---|
+| `Proton refused the username or password` | Wrong username or password. |
+| `Proton refused the TOTP code` | Wrong or expired TOTP code. |
+| `the mailbox password does not unlock the account's keys` | Wrong mailbox password (two-password mode), or a password that does not unlock the keys. |
+| `human verification was not completed; ...` | The input ended (Ctrl-D) instead of ENTER, or Proton still asked for verification after three tries. |
+| `the account's second factor is not TOTP; only TOTP is supported` | The account uses a security key only; add TOTP to it. |
+| `sign-in cancelled` | Ctrl-C, or the input ended at a prompt. |
+
+A sign-in that fails after Proton accepted the password also ends that Proton session, so nothing is left behind.
+
 ## Connecting an agent
 
 Give the agent the MCP endpoint (`http://<host>:<port>/mcp`, streamable HTTP) and the bearer token, nothing else.
