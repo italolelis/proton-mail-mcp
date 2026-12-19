@@ -274,12 +274,12 @@ func (x *Index) apply(ev proton.Events) {
 	}
 }
 
-// Message is one message of a Thread: its metadata, and whether the owner sent it.
+// Message is one message of a Thread: its metadata, and whether the owner wrote it.
 type Message struct {
 	proton.Message
-	// Sent is set when the owner wrote the message: Proton marks it sent, it carries the Sent
-	// label, or it is from one of the account's addresses.
-	Sent bool
+	// FromOwner is set when the owner wrote the message: Proton marks it sent, it carries the
+	// Sent label, or it is from one of the account's addresses.
+	FromOwner bool
 }
 
 // Thread is one Proton conversation: the messages Proton Mail shows in it, received and sent,
@@ -405,9 +405,9 @@ func (x *Index) threads(keep func(conv string) bool) []Thread {
 }
 
 func (x *Index) message(m proton.Message) Message {
-	sent := m.Sent || slices.Contains(m.LabelIDs, proton.SentLabel) ||
+	fromOwner := m.Sent || slices.Contains(m.LabelIDs, proton.SentLabel) ||
 		slices.Contains(m.LabelIDs, proton.AllSentLabel) || x.owner[strings.ToLower(m.From.Address)]
-	return Message{Message: m, Sent: sent}
+	return Message{Message: m, FromOwner: fromOwner}
 }
 
 // labelIDs are the IDs of the labels called name. x.mu is held.

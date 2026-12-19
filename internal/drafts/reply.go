@@ -49,7 +49,7 @@ func (ids Identities) planReply(t threadindex.Thread, replyAll bool) (threadinde
 func lastIncoming(t threadindex.Thread) (threadindex.Message, bool) {
 	for i := len(t.Messages) - 1; i >= 0; i-- {
 		m := t.Messages[i]
-		if !m.Sent && m.ID != "" && m.From.Address != "" {
+		if !m.FromOwner && m.ID != "" && m.From.Address != "" {
 			return m, true
 		}
 	}

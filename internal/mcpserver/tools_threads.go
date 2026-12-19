@@ -181,7 +181,7 @@ func messageOut(m threadindex.Message, body sanitize.Rendered) threadMessageOut 
 		BodyTruncated: body.Truncated,
 		Attachments:   []threadAttachmentOut{},
 	}
-	if m.Sent {
+	if m.FromOwner {
 		o.Direction = "sent"
 	}
 	return o
