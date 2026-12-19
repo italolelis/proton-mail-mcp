@@ -29,6 +29,12 @@ type Config struct {
 	DraftReplacement bool
 	// Backend is how the Mail server reaches the mailbox. The zero value is BackendBridge.
 	Backend Backend
+	// SessionKeyFile names the file holding the key that seals the stored Proton session.
+	// It must not be on the data volume. Proton backend only.
+	SessionKeyFile string
+	// DataDir is the data volume's directory, where the sealed Proton session is stored.
+	// Proton backend only.
+	DataDir string
 }
 
 // Backend names a way to reach the mailbox.
