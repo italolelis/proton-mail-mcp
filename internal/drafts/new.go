@@ -47,7 +47,7 @@ type NewDraft struct {
 // Drafts and returns it as read back from Drafts. Bridge may rewrite the sender; a read-back
 // that does not match the request returns an *UnverifiedError naming the saved draft.
 func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
-	from, err := s.sender(req.From)
+	from, err := s.identities.sender(req.From)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -59,16 +59,16 @@ func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
 }
 
 // sender resolves the requested sender against the trusted identities.
-func (s *Service) sender(requested string) (*mail.Address, error) {
+func (ids Identities) sender(requested string) (*mail.Address, error) {
 	if strings.TrimSpace(requested) == "" {
-		return &mail.Address{Address: s.identities.Primary}, nil
+		return &mail.Address{Address: ids.Primary}, nil
 	}
 	a, err := netmail.ParseAddress(requested)
 	if err != nil || a.Name != "" || hasControl(requested) {
 		return nil, invalid("from must be a bare email address")
 	}
 	addr := strings.ToLower(a.Address)
-	if !slices.Contains(s.identities.Allowed, addr) {
+	if !slices.Contains(ids.Allowed, addr) {
 		return nil, ErrSenderNotAllowed
 	}
 	return &mail.Address{Address: addr}, nil
