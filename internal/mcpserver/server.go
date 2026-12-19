@@ -24,6 +24,10 @@ import (
 // Version is reported to MCP clients.
 const Version = "0.1.0"
 
+// DefaultCallTimeout bounds a tool call whose request brings no deadline of its own. Each tool
+// call runs under one deadline, so Proton's back-off and the index's waits end with it.
+const DefaultCallTimeout = 30 * time.Second
+
 // Deps are what tools need.
 type Deps struct {
 	Config config.Config
@@ -34,6 +38,9 @@ type Deps struct {
 	Quota  *quota.Limiter
 	// Account is the Proton account.
 	Account proton.Account
+	// CallTimeout bounds a tool call whose request brings no deadline of its own; zero means
+	// DefaultCallTimeout.
+	CallTimeout time.Duration
 }
 
 // New builds the MCP server with every tool registered.
@@ -51,7 +58,11 @@ func New(deps Deps) *mcp.Server {
 	registerSaveReplyDraft(ts)
 	registerUpdateDraft(ts)
 
-	ts.srv.AddReceivingMiddleware(auditMiddleware(deps.Audit, ts.names))
+	timeout := deps.CallTimeout
+	if timeout <= 0 {
+		timeout = DefaultCallTimeout
+	}
+	ts.srv.AddReceivingMiddleware(auditMiddleware(deps.Audit, ts.names), deadlineMiddleware(timeout))
 	return ts.srv
 }
 
@@ -112,6 +123,20 @@ func auditMiddleware(log *audit.Logger, known map[string]bool) mcp.Middleware {
 			}
 			log.ToolCall(ctx, tool, call.ThreadID(), outcome, time.Since(start))
 			return res, err
+		}
+	}
+}
+
+// deadlineMiddleware gives a tool call whose request has no deadline the deadline timeout.
+func deadlineMiddleware(timeout time.Duration) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if _, ok := ctx.Deadline(); method == "tools/call" && !ok {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, timeout)
+				defer cancel()
+			}
+			return next(ctx, method, req)
 		}
 	}
 }

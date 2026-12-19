@@ -46,9 +46,10 @@ type App struct {
 type Option func(*options)
 
 type options struct {
-	account   proton.Account
-	hostURL   string
-	transport http.RoundTripper
+	account     proton.Account
+	hostURL     string
+	transport   http.RoundTripper
+	callTimeout time.Duration
 }
 
 // WithProtonAccount is the Proton account the Mail server uses, in place of the real adapter
@@ -63,6 +64,12 @@ func WithProtonAPI(hostURL string, transport http.RoundTripper) Option {
 	return func(o *options) { o.hostURL, o.transport = hostURL, transport }
 }
 
+// WithCallTimeout bounds every tool call that brings no deadline of its own by d, in place of
+// mcpserver.DefaultCallTimeout.
+func WithCallTimeout(d time.Duration) Option {
+	return func(o *options) { o.callTimeout = d }
+}
+
 // New wires the Mail server. Audit records go to auditOut, one JSON object per line.
 func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
 	var o options
@@ -74,6 +81,8 @@ func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
 		Config: cfg,
 		Audit:  audit.New(auditOut, []byte(cfg.DraftSecret)),
 		Quota:  quota.New(time.Now),
+
+		CallTimeout: o.callTimeout,
 	}
 	if o.account == nil {
 		key, err := protonapi.ReadKey(cfg.SessionKeyFile)

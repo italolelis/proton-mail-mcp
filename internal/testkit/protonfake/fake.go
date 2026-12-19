@@ -25,12 +25,16 @@ type Fake struct {
 	down      bool
 	signedOut bool
 	// hold, when not nil, blocks MessagePage until it is closed.
-	hold      chan struct{}
-	addresses []proton.Address
-	labels    []proton.Label
-	messages  []*message
-	events    []event
-	nextID    int
+	hold chan struct{}
+	// holdEvents, when not nil, blocks EventsSince until it is closed; heldEvents counts
+	// the calls it blocks now.
+	holdEvents chan struct{}
+	heldEvents int
+	addresses  []proton.Address
+	labels     []proton.Label
+	messages   []*message
+	events     []event
+	nextID     int
 	// bodyFetches counts FetchMessage calls.
 	bodyFetches int
 	// labelRequests counts LabelMessages calls.
@@ -95,6 +99,27 @@ func (f *Fake) ReleaseMetadata() {
 			f.hold = nil
 		}
 	})
+}
+
+// HoldEvents blocks every EventsSince call until ReleaseEvents or the call's context ends, so
+// a test can observe the Mail server while Proton does not answer.
+func (f *Fake) HoldEvents() { f.set(func() { f.holdEvents = make(chan struct{}) }) }
+
+// ReleaseEvents lets held and later EventsSince calls through.
+func (f *Fake) ReleaseEvents() {
+	f.set(func() {
+		if f.holdEvents != nil {
+			close(f.holdEvents)
+			f.holdEvents = nil
+		}
+	})
+}
+
+// HeldEvents is how many EventsSince calls HoldEvents blocks now.
+func (f *Fake) HeldEvents() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.heldEvents
 }
 
 // AddAddress adds an address to the account.
@@ -337,6 +362,16 @@ func (f *Fake) LatestEventID(ctx context.Context) (string, error) {
 // EventsSince implements proton.Account.
 func (f *Fake) EventsSince(ctx context.Context, since string) (proton.Events, error) {
 	f.mu.Lock()
+	if hold := f.holdEvents; hold != nil {
+		f.heldEvents++
+		f.mu.Unlock()
+		select {
+		case <-hold:
+		case <-ctx.Done():
+		}
+		f.mu.Lock()
+		f.heldEvents--
+	}
 	defer f.mu.Unlock()
 	if err := f.check(ctx); err != nil {
 		return proton.Events{}, err
