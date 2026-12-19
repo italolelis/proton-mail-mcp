@@ -95,9 +95,9 @@ func (s *Service) save(ctx context.Context, marker Marker, env envelope, body st
 	}
 	m, err := write(proton.Draft{
 		From:       *env.from,
-		To:         values(env.to),
-		CC:         values(env.cc),
-		BCC:        values(env.bcc),
+		To:         env.to,
+		CC:         env.cc,
+		BCC:        env.bcc,
 		Subject:    env.subject,
 		Body:       body,
 		ExternalID: marker.MessageID(domainOf(s.identities.Primary)),
@@ -129,23 +129,6 @@ func (s *Service) addressID(ctx context.Context, email string) (string, error) {
 		}
 	}
 	return "", ErrSenderNotAllowed
-}
-
-func pointers(as []mail.Address) []*mail.Address {
-	out := make([]*mail.Address, 0, len(as))
-	for i := range as {
-		a := as[i]
-		out = append(out, &a)
-	}
-	return out
-}
-
-func values(as []*mail.Address) []mail.Address {
-	out := make([]mail.Address, 0, len(as))
-	for _, a := range as {
-		out = append(out, *a)
-	}
-	return out
 }
 
 // bare is as's addresses, lower-cased, without display names.

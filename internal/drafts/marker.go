@@ -130,7 +130,7 @@ func (c Codec) stamp(id string, env envelope, body string) string {
 // change: bare lower-case addresses with each list sorted, the subject with runs of space
 // collapsed, and the body with LF line endings and no trailing space on any line or at the end.
 func canonical(env envelope, body string) string {
-	list := func(as []*mail.Address) string {
+	list := func(as []mail.Address) string {
 		out := make([]string, 0, len(as))
 		for _, a := range as {
 			out = append(out, strings.ToLower(a.Address))
