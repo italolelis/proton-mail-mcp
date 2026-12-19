@@ -91,6 +91,10 @@ type Label struct {
 	Kind LabelKind
 }
 
+// IsLabelNamed reports whether l is a user label called name: a folder or system location of
+// that name is not one.
+func (l Label) IsLabelNamed(name string) bool { return l.Kind == KindLabel && l.Name == name }
+
 // Proton's fixed system label IDs that the Mail server relies on.
 const (
 	InboxLabel     = "0"

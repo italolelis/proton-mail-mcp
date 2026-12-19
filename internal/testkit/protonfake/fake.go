@@ -293,7 +293,7 @@ func (f *Fake) CreateLabel(ctx context.Context, name string) (proton.Label, erro
 		return proton.Label{}, errors.New("protonfake: Proton refused to create the label")
 	}
 	for _, l := range f.labels {
-		if l.Kind == proton.KindLabel && l.Name == name {
+		if l.IsLabelNamed(name) {
 			return proton.Label{}, fmt.Errorf("protonfake: a label named %q already exists", name)
 		}
 	}

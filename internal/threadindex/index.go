@@ -417,7 +417,7 @@ func (x *Index) labelIDs(name string) []string {
 	}
 	var out []string
 	for _, l := range x.labels {
-		if l.Kind == proton.KindLabel && l.Name == name {
+		if l.IsLabelNamed(name) {
 			out = append(out, l.ID)
 		}
 	}
