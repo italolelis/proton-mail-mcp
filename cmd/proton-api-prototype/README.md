@@ -39,16 +39,16 @@ The encrypted file holds Proton’s session UID, refresh token, and derived key 
 
 `reply` prompts for the test message’s exact subject. It creates one unsent reply using `ParentID` and `ReplyAction`, re-fetches it by ID, and reports whether the `ExternalID` marker survived and whether the original message and draft share a `ConversationID`. go-proton-api drops `ConversationID` from its structs, so the probe reads it from the raw `/mail/v4/messages` responses. Open the original conversation in Proton Mail and verify that the draft composer opens there with the body `Mail MCP prototype reply. Please leave this draft unsent.`
 
-## Observed on <date>
+## Observed against Proton on 2026-12-19
 
 | Check | Probe output or manual step | Result |
 | --- | --- | --- |
-| Human-verification retry | `login`: URL printed, then `SRP login accepted; human verification token sent=true` | |
-| Login with TOTP (and mailbox password) | `login`: `TOTP accepted`, `Mailbox keys unlocked` | |
-| Session restore in a new process | `resume`: `Session resumed without login`, `Mailbox keys unlocked after restart` | |
-| Reply placement in Proton Mail | Manual: the draft opens inside the original conversation | |
-| Server draft marker (`ExternalID`) survival | `reply`: `ExternalID exact on read`, `marker preserved ignoring angle brackets` | |
-| ConversationID match | `reply`: `Parent ConversationID present=…, draft ConversationID present=…, match=…` | |
+| Human-verification retry | `login`: URL printed, then `SRP login accepted; human verification token sent=true` | Passed: code 9001 on the first attempt, accepted after the browser captcha |
+| Login with TOTP (and mailbox password) | `login`: `TOTP accepted`, `Mailbox keys unlocked` | Passed (single-password account; the mailbox-password path was not exercised) |
+| Session restore in a new process | `resume`: `Session resumed without login`, `Mailbox keys unlocked after restart` | Passed; the refresh token rotated and was saved on every resume |
+| Reply placement in Proton Mail | Manual: the draft opens inside the original conversation | Passed: the draft opened inside the original conversation |
+| Server draft marker (`ExternalID`) survival | `reply`: `ExternalID exact on read`, `marker preserved ignoring angle brackets` | Passed, sent bare: an ExternalID in angle brackets is refused (HTTP 422, code 2001); without them it is preserved exactly |
+| ConversationID match | `reply`: `Parent ConversationID present=…, draft ConversationID present=…, match=…` | Passed: present on both, and equal |
 
 ## Observed against Proton on 2026-12-17
 

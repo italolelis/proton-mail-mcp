@@ -33,5 +33,7 @@ We chose this for three reasons:
 - The agent-facing process holds the decrypted keys and the refresh token. The pod remains the unit of trust.
 - `go-proton-api` does not expose `ConversationID`, though the Proton API returns it. We read it ourselves.
 - Thread IDs change shape. IDs issued from the header-based design stop resolving.
-- Still to verify against a live account: session restore after a restart, reply placement with `ParentID`, and
-  whether the **Server draft** marker survives the API.
+- Verified on 2026-12-19 against the live account (#15): login after human verification, session restore in a new
+  process, a **Reply draft** created with `ParentID` opening inside its conversation, matching `ConversationID`s, and
+  the **Server draft** marker surviving as `ExternalID`. Proton refuses an `ExternalID` in angle brackets, so the
+  marker is stored bare.
