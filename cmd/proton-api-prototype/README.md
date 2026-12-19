@@ -60,4 +60,4 @@ The encrypted file holds Proton’s session UID, refresh token, and derived key 
 | Account login | Proton challenged the live SRP attempt with human-verification code `9001`, before TOTP or mailbox key unlock. |
 | Restart, conversation ID, draft marker, and web placement | Unverified. The login challenge blocked the authenticated checks. |
 
-The live challenge triggered the handoff’s fallback to Bridge IMAP. [ADR 0001](../../docs/adr/0001-access-proton-mail-through-bridge-imap.md)
+The live challenge triggered a temporary fallback to Bridge IMAP, since replaced by the Proton API. [ADR 0002](../../docs/adr/0002-access-proton-mail-through-the-proton-api.md)

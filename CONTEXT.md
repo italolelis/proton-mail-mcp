@@ -18,16 +18,6 @@ Whatever grants access to the Proton mailbox: an account session and the keys th
 full control of the mailbox, sending and deleting included.
 _Avoid_: bridge password, mail token, proton login
 
-**Bridge**:
-Proton Mail Bridge, the program that exposes a Proton mailbox over IMAP and SMTP on loopback. The **Mail server**
-connects to its IMAP service.
-_Avoid_: proton bridge daemon, mail proxy
-
-**Bridge IMAP credentials**:
-The IMAP username and password **Bridge** generates for one signed-in account, which the **Mail server** uses to log
-in to Bridge's IMAP service. They are not the Proton password, and Bridge may regenerate them.
-_Avoid_: bridge password, IMAP password, app password
-
 ### Mail
 
 **Thread**:
