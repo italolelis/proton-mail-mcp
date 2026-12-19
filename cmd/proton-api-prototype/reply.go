@@ -56,7 +56,8 @@ func reply(ctx context.Context, client *proton.Client, passphrase []byte, userKe
 	if !strings.HasPrefix(strings.ToLower(replySubject), "re:") {
 		replySubject = "Re: " + replySubject
 	}
-	marker := "<" + rand.Text() + "@mail-server.invalid>"
+	// Proton rejects an ExternalID in angle brackets (422, code 2001); Bridge also sends it bare.
+	marker := rand.Text() + "@mail-server.invalid"
 	draft, err := client.CreateDraft(ctx, addressKeys, proton.CreateDraftReq{
 		ParentID: parent.ID,
 		Action:   proton.ReplyAction,
