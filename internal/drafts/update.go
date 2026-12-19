@@ -4,25 +4,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	netmail "net/mail"
 	"slices"
 	"strings"
 
 	"github.com/emersion/go-message/mail"
 
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 )
-
-// ErrCleanup means the replacement was saved and verified but an older version could not be
-// moved to Trash. The draft ID now names the replacement; repeating the update cleans up.
-var ErrCleanup = errors.New("replacement saved, but the previous version could not be moved to Trash")
-
-// ErrReplacementRejected means the replacement was appended but read back changed, so it was
-// moved to Trash and the previous version is still the draft.
-var ErrReplacementRejected = errors.New("replacement could not be verified and was moved to Trash; the previous version is kept")
-
-// ErrReplacementStuck means the replacement was appended but read back changed and could not be
-// moved to Trash either: Drafts holds both, and the newer one is the unverified replacement.
-var ErrReplacementStuck = errors.New("replacement could not be verified or moved to Trash; Drafts may hold it next to the previous version")
 
 // Update is what an agent asks to change in a Server draft. A nil list or empty subject keeps the
 // current value; the body is always replaced.
@@ -35,11 +24,18 @@ type Update struct {
 	Body    string
 }
 
-// Update replaces the Server draft named by req.ID. It resolves the current item in Drafts,
-// proves the Mail server made it, builds the replacement from it and req, takes one unit of the
-// draft write budget, appends the replacement and verifies it, and only then moves every older
-// version to Trash. The replacement keeps the draft ID, so a repeat after any failure finds the
-// newest version and finishes the job. Updates run one at a time.
+// DraftFinder finds the account's drafts by ExternalID: the Thread index.
+type DraftFinder interface {
+	// Drafts returns the drafts, Trash left out, whose ExternalID match accepts.
+	Drafts(ctx context.Context, match func(externalID string) bool) ([]proton.Message, error)
+}
+
+// Update changes the Server draft named by req.ID in place. Proton keeps one draft and
+// rewrites it, so no older version is left to move to Trash. Every call proves ownership
+// afresh: it finds the draft whose ExternalID verifies as req.ID's marker, then reads that
+// draft back from the account and checks the marker again before writing. The new version's
+// ExternalID carries the same draft ID with a fresh stamp of its content. It takes one unit of
+// the draft write budget. Updates run one at a time.
 func (s *Service) Update(ctx context.Context, req Update) (Draft, error) {
 	marker, err := s.codec.Verify(req.ID)
 	if err != nil || marker.ID != strings.TrimSpace(req.ID) {
@@ -51,52 +47,75 @@ func (s *Service) Update(ctx context.Context, req Update) (Draft, error) {
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
 
-	versions, err := s.items(ctx, marker.ID)
+	cur, err := s.current(ctx, marker.ID)
 	if err != nil {
 		return Draft{}, err
 	}
-	if len(versions) == 0 {
-		return Draft{}, ErrNotFound
-	}
-	cur := versions[len(versions)-1]
-	// Several versions are left by a failed cleanup. Each may be moved to Trash only while it
-	// is exactly what the server wrote; an owner's edit to any of them stops the update.
-	if len(versions) > 1 && slices.ContainsFunc(versions, func(v Draft) bool { return !v.Intact }) {
-		return Draft{}, ErrConflict
-	}
-
-	env, err := newEnvelope(&mail.Address{Address: cur.From},
-		keep(req.To, cur.To), keep(req.Cc, cur.Cc), keep(req.Bcc, cur.Bcc), cmp.Or(req.Subject, cur.Subject))
-	if err != nil {
+	from := cur.From
+	env := envelope{from: &from, subject: cmp.Or(req.Subject, cur.Subject)}
+	if env.to, err = keepOr("to", req.To, cur.To, 1); err != nil {
 		return Draft{}, err
 	}
-	env.inReplyTo, env.references = cur.InReplyTo, cur.References
-	d, err := s.write(ctx, marker, env, req.Body, versions)
-	if err != nil {
-		var bad *unverified
-		if !errors.As(err, &bad) {
-			return Draft{}, err
+	if env.cc, err = keepOr("cc", req.Cc, cur.CC, 0); err != nil {
+		return Draft{}, err
+	}
+	if env.bcc, err = keepOr("bcc", req.Bcc, cur.BCC, 0); err != nil {
+		return Draft{}, err
+	}
+	if err := env.validate(); err != nil {
+		return Draft{}, err
+	}
+	if err := checkBody(req.Body); err != nil {
+		return Draft{}, err
+	}
+	return s.save(ctx, marker, env, req.Body, func(d proton.Draft) (proton.Message, error) {
+		d.AddressID = cur.AddressID
+		m, err := s.account.UpdateDraft(ctx, cur.ID, d)
+		if errors.Is(err, proton.ErrNotFound) {
+			return m, ErrNotFound
 		}
-		sel := mailbox.DraftSelection{Fragment: marker.ID, UIDValidity: bad.uidValidity, UIDs: []uint32{bad.uid}}
-		if err := s.store.TrashDrafts(ctx, sel); err != nil {
-			return Draft{}, ErrReplacementStuck
-		}
-		return Draft{}, ErrReplacementRejected
-	}
-	old := mailbox.DraftSelection{Fragment: marker.ID, UIDValidity: cur.UIDValidity}
-	for _, v := range versions {
-		old.UIDs = append(old.UIDs, v.UID)
-	}
-	if err := s.store.TrashDrafts(ctx, old); err != nil {
-		return d, ErrCleanup
-	}
-	return d, nil
+		return m, err
+	})
 }
 
-// keep is requested when the agent sent it, else current.
-func keep(requested, current []string) []string {
-	if requested == nil {
-		return current
+// current is the one draft in the account carrying the marker id, as the account holds it
+// now. ErrNotFound when no draft carries it, or the draft stopped being one, ErrAmbiguous when
+// several do.
+func (s *Service) current(ctx context.Context, id string) (proton.Message, error) {
+	ours := func(externalID string) bool {
+		m, err := s.codec.Verify(externalID)
+		return err == nil && m.ID == id
 	}
-	return requested
+	found, err := s.drafts.Drafts(ctx, ours)
+	if err != nil {
+		return proton.Message{}, err
+	}
+	switch len(found) {
+	case 0:
+		return proton.Message{}, ErrNotFound
+	case 1:
+	default:
+		return proton.Message{}, ErrAmbiguous
+	}
+	// The index trails the account by whatever Proton's events have not yet said; the
+	// account itself decides.
+	live, err := s.account.Message(ctx, found[0].ID)
+	if errors.Is(err, proton.ErrNotFound) {
+		return proton.Message{}, ErrNotFound
+	}
+	if err != nil {
+		return proton.Message{}, err
+	}
+	if !live.Draft || slices.Contains(live.LabelIDs, proton.TrashLabel) || !ours(live.ExternalID) {
+		return proton.Message{}, ErrNotFound
+	}
+	return live, nil
+}
+
+// keepOr is the requested list, validated, when the agent sent one, else current.
+func keepOr(field string, requested []string, current []netmail.Address, min int) ([]*mail.Address, error) {
+	if requested == nil {
+		return pointers(current), nil
+	}
+	return addressList(field, requested, min)
 }

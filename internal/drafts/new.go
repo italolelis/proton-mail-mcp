@@ -1,14 +1,10 @@
 package drafts
 
 import (
-	"bytes"
-	"context"
 	"errors"
-	"io"
 	netmail "net/mail"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -41,21 +37,6 @@ type NewDraft struct {
 	Bcc     []string
 	Subject string
 	Body    string
-}
-
-// CreateNew validates req, takes one unit of the draft write budget, appends the New draft to
-// Drafts and returns it as read back from Drafts. Bridge may rewrite the sender; a read-back
-// that does not match the request returns an *UnverifiedError naming the saved draft.
-func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
-	from, err := s.identities.sender(req.From)
-	if err != nil {
-		return Draft{}, err
-	}
-	env, err := newEnvelope(from, req.To, req.Cc, req.Bcc, req.Subject)
-	if err != nil {
-		return Draft{}, err
-	}
-	return s.create(ctx, New, env, req.Body)
 }
 
 // sender resolves the requested sender against the trusted identities.
@@ -125,38 +106,4 @@ func domainOf(addr string) string {
 		return addr[at+1:]
 	}
 	return "mail-mcp.invalid"
-}
-
-// buildMIME encodes a single-part text/plain UTF-8 draft with CRLF line endings.
-func buildMIME(messageID string, hd envelope, body string) ([]byte, error) {
-	var h mail.Header
-	h.SetDate(time.Now())
-	h.SetAddressList("From", []*mail.Address{hd.from})
-	h.SetAddressList("To", hd.to)
-	if len(hd.cc) > 0 {
-		h.SetAddressList("Cc", hd.cc)
-	}
-	if len(hd.bcc) > 0 {
-		h.SetAddressList("Bcc", hd.bcc)
-	}
-	h.SetSubject(hd.subject)
-	h.SetMessageID(messageID)
-	if hd.inReplyTo != "" {
-		h.SetMsgIDList("In-Reply-To", []string{hd.inReplyTo})
-		h.SetMsgIDList("References", hd.references)
-	}
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	var buf bytes.Buffer
-	w, err := mail.CreateSingleInlineWriter(&buf, h)
-	if err != nil {
-		return nil, err
-	}
-	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n")
-	if _, err := io.WriteString(w, body); err != nil {
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }

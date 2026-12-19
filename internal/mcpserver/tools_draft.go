@@ -34,28 +34,13 @@ type draftOut struct {
 // draftService builds the Server draft service. Every caller shares the draft write budget,
 // because the budget lives in the shared Limiter keyed by mailbox.
 func draftService(d Deps) *drafts.Service {
-	return drafts.NewService(d.Mailbox, drafts.NewCodec(d.Config.DraftSecret), draftBudget(d), draftIdentities(d))
-}
-
-// protonDraftService builds the Server draft service of the Proton backend, sharing the same
-// draft write budget.
-func protonDraftService(d Deps) *drafts.ProtonService {
-	return drafts.NewProtonService(d.Account, d.Index, drafts.NewCodec(d.Config.DraftSecret), draftBudget(d), draftIdentities(d))
-}
-
-func draftBudget(d Deps) quota.Budget {
-	return quota.NewBudget(d.Quota, quota.DraftWrites, d.Config.Bridge.Username, d.Config.Limits.DraftWritesPerHour)
-}
-
-func draftIdentities(d Deps) drafts.Identities {
-	return drafts.Identities{Primary: d.Config.PrimaryAddress, Allowed: d.Config.AllowedAddresses}
+	budget := quota.NewBudget(d.Quota, quota.DraftWrites, d.Config.PrimaryAddress, d.Config.Limits.DraftWritesPerHour)
+	ids := drafts.Identities{Primary: d.Config.PrimaryAddress, Allowed: d.Config.AllowedAddresses}
+	return drafts.NewService(d.Account, d.Index, drafts.NewCodec(d.Config.DraftSecret), budget, ids)
 }
 
 func registerCreateDraft(ts *toolset) {
 	create := draftService(ts.deps).CreateNew
-	if ts.deps.Account != nil {
-		create = protonDraftService(ts.deps).CreateNew
-	}
 	addTool(ts, &mcp.Tool{
 		Name: "create_draft",
 		Description: "Save an unsent New draft (one that starts a new Thread) in Drafts for the owner to review. " +
@@ -101,17 +86,8 @@ func draftError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.Forbidden, "draft_id is not a draft this server created")
 	case errors.Is(err, drafts.ErrNotFound):
 		return toolError(ctx, audit.NotFound, drafts.ErrNotFound.Error())
-	case errors.Is(err, drafts.ErrConflict):
-		return toolError(ctx, audit.Conflict, drafts.ErrConflict.Error()+
-			"; ask the owner to keep one version in Drafts and move the others to Trash, then retry")
 	case errors.Is(err, drafts.ErrAmbiguous):
 		return toolError(ctx, audit.BackendError, drafts.ErrAmbiguous.Error())
-	case errors.Is(err, drafts.ErrReplacementRejected):
-		return toolError(ctx, audit.BackendError, drafts.ErrReplacementRejected.Error()+"; retrying is safe")
-	case errors.Is(err, drafts.ErrReplacementStuck):
-		return toolError(ctx, audit.BackendError, drafts.ErrReplacementStuck.Error()+"; check Drafts before retrying")
-	case errors.Is(err, drafts.ErrCleanup):
-		return toolError(ctx, audit.BackendError, drafts.ErrCleanup.Error()+"; repeat update_draft with the same draft_id to finish")
 	case errors.Is(err, drafts.ErrNotVerified):
 		return toolError(ctx, audit.BackendError, drafts.ErrNotVerified.Error()+"; check Drafts before retrying")
 	default:

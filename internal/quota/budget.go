@@ -7,7 +7,7 @@ const BudgetWindow = time.Hour
 
 // Budget kinds.
 const (
-	// DraftWrites counts Server draft writes: New drafts, Reply drafts and replacements.
+	// DraftWrites counts Server draft writes: New drafts, Reply drafts and updates.
 	DraftWrites = "draft_writes"
 	// LabelApplications counts label_thread calls that have messages left to label.
 	LabelApplications = "label_applications"
@@ -22,8 +22,8 @@ type Budget struct {
 	perHour int
 }
 
-// NewBudget returns the budget of kind for mailboxKey (the Bridge account) allowing perHour
-// units per sliding hour.
+// NewBudget returns the budget of kind for mailboxKey (the owner's primary address) allowing
+// perHour units per sliding hour.
 func NewBudget(l *Limiter, kind, mailboxKey string, perHour int) Budget {
 	return Budget{limiter: l, key: kind + "\x00" + mailboxKey, perHour: perHour}
 }

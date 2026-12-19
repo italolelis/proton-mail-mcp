@@ -27,9 +27,10 @@ func ExistingTriage(ls []proton.Label) []string {
 	return out
 }
 
-// EnsureTriageProton creates every Triage label the Proton account lacks. Like EnsureTriage, it
-// never deletes, renames or moves anything.
-func EnsureTriageProton(ctx context.Context, a proton.Account) error {
+// EnsureTriage creates every Triage label the Proton account lacks. It never deletes, renames,
+// moves or empties anything, so running it on every startup leaves existing labels and mail as
+// they are.
+func EnsureTriage(ctx context.Context, a proton.Account) error {
 	ls, err := a.Labels(ctx)
 	if err != nil {
 		return err

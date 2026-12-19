@@ -16,11 +16,9 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/access"
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/config"
-	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
-	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
 // Version is reported to MCP clients.
@@ -29,24 +27,21 @@ const Version = "0.1.0"
 // Deps are what tools need.
 type Deps struct {
 	Config config.Config
-	// Mailbox is the Bridge backend; nil on the Proton backend.
-	Mailbox *imapbridge.Client
-	// Index owns the Threads on the Proton backend; nil on the Bridge backend.
+	// Index owns the Threads.
 	Index  *threadindex.Index
 	Access access.Checker
 	Audit  *audit.Logger
 	Quota  *quota.Limiter
-	// Account is the Proton account on the Proton backend; nil on the Bridge backend.
+	// Account is the Proton account.
 	Account proton.Account
 }
 
 // New builds the MCP server with every tool registered.
 func New(deps Deps) *mcp.Server {
 	ts := &toolset{
-		srv:     mcp.NewServer(&mcp.Implementation{Name: "mail-mcp", Version: Version}, nil),
-		deps:    deps,
-		threads: threads.New(deps.Mailbox, deps.Config.AllowedAddresses),
-		names:   map[string]bool{},
+		srv:   mcp.NewServer(&mcp.Implementation{Name: "mail-mcp", Version: Version}, nil),
+		deps:  deps,
+		names: map[string]bool{},
 	}
 
 	registerStatus(ts)
@@ -70,37 +65,14 @@ func Handler(deps Deps) http.Handler {
 
 // toolset is what a register function adds its tool to.
 type toolset struct {
-	srv  *mcp.Server
-	deps Deps
-	// threads finds Threads for every tool that reads or acts on one.
-	threads *threads.Service
-	names   map[string]bool
+	srv   *mcp.Server
+	deps  Deps
+	names map[string]bool
 }
 
-// protonTools are the tools that work on the Proton backend. Each ticket of spec #14 adds its
-// tool here once its Proton implementation lands; until then the tool stays listed with its
-// schema but refuses every call on that backend.
-var protonTools = map[string]bool{
-	"mailbox_status":   true,
-	"list_threads":     true,
-	"read_thread":      true,
-	"label_thread":     true,
-	"create_draft":     true,
-	"save_reply_draft": true,
-	"update_draft":     true,
-}
-
-// addTool registers a typed tool and makes its name known to the audit log. On the Proton
-// backend a tool not in protonTools refuses every call instead of running h.
+// addTool registers a typed tool and makes its name known to the audit log.
 func addTool[In, Out any](ts *toolset, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
 	ts.names[tool.Name] = true
-	if ts.deps.Config.Proton() && !protonTools[tool.Name] {
-		msg := tool.Name + " is not yet available on the Proton backend"
-		h = func(ctx context.Context, _ *mcp.CallToolRequest, _ In) (*mcp.CallToolResult, Out, error) {
-			var zero Out
-			return nil, zero, toolError(ctx, audit.NotAvailable, msg)
-		}
-	}
 	mcp.AddTool(ts.srv, tool, h)
 }
 

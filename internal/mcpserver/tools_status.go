@@ -11,7 +11,7 @@ import (
 type statusIn struct{}
 
 type statusOut struct {
-	Access           string   `json:"access" jsonschema:"mailbox access: ok, unreachable, auth_failed, sign_in_needed, index_building or error"`
+	Access           string   `json:"access" jsonschema:"mailbox access: ok, unreachable, sign_in_needed, index_building or error"`
 	PrimaryAddress   string   `json:"primary_address" jsonschema:"the mailbox owner's default sender address"`
 	AllowedAddresses []string `json:"allowed_addresses" jsonschema:"the owner's addresses a draft may be sent from"`
 	TriageLabels     []string `json:"triage_labels" jsonschema:"Triage labels that exist in the mailbox"`

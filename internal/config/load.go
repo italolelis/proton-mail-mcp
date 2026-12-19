@@ -3,13 +3,11 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/mail"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/italolelis/proton-mail-mcp/internal/protonapi"
 )
@@ -36,16 +34,7 @@ func Load(getenv func(string) string) (Config, error) {
 		fail("MAIL_MCP_TOKEN must be at least %d characters", MinTokenLength)
 	}
 
-	switch v := getenv("MAIL_MCP_BACKEND"); v {
-	case "", string(BackendBridge):
-		cfg.Backend = BackendBridge
-		errs = append(errs, loadBridge(getenv, &cfg.Bridge)...)
-	case string(BackendProton):
-		cfg.Backend = BackendProton
-		errs = append(errs, loadProton(getenv, &cfg)...)
-	default:
-		fail("MAIL_MCP_BACKEND must be bridge or proton")
-	}
+	errs = append(errs, loadSession(getenv, &cfg)...)
 
 	primary, err := address(getenv("MAIL_MCP_PRIMARY_ADDRESS"))
 	if err != nil {
@@ -80,43 +69,7 @@ func Load(getenv func(string) string) (Config, error) {
 		fail("MAIL_MCP_DRAFT_SECRET must be at least %d characters", MinTokenLength)
 	}
 
-	switch getenv("MAIL_MCP_DRAFT_REPLACEMENT") {
-	case "enabled":
-		cfg.DraftReplacement = true
-	case "", "disabled":
-	default:
-		fail("MAIL_MCP_DRAFT_REPLACEMENT must be enabled or disabled")
-	}
-
 	return cfg, errors.Join(errs...)
-}
-
-// loadBridge reads the Bridge settings, which only the Bridge backend uses.
-func loadBridge(getenv func(string) string, b *Bridge) []error {
-	var errs []error
-	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
-	var err error
-	b.Addr = or(getenv("MAIL_MCP_BRIDGE_ADDR"), "127.0.0.1:1143")
-	if err := loopback(b.Addr); err != nil {
-		fail("MAIL_MCP_BRIDGE_ADDR: %w", err)
-	}
-	if b.Username = strings.TrimSpace(getenv("MAIL_MCP_BRIDGE_USERNAME")); b.Username == "" {
-		fail("MAIL_MCP_BRIDGE_USERNAME is required")
-	}
-	if b.Password, err = secret(getenv, "MAIL_MCP_BRIDGE_PASSWORD"); err != nil {
-		errs = append(errs, err)
-	}
-	b.CAFile = getenv("MAIL_MCP_BRIDGE_CA_FILE")
-	b.InsecureSkipVerify = b.CAFile == ""
-	b.Timeout = 10 * time.Second
-	if v := getenv("MAIL_MCP_BRIDGE_TIMEOUT"); v != "" {
-		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
-			fail("MAIL_MCP_BRIDGE_TIMEOUT must be a positive duration such as 10s")
-		} else {
-			b.Timeout = d
-		}
-	}
-	return errs
 }
 
 // SignIn is what the sign-in command needs: where the Proton session is stored and the key
@@ -127,18 +80,18 @@ type SignIn struct {
 }
 
 // LoadSignIn reads the sign-in command's settings, MAIL_MCP_DATA_DIR and
-// MAIL_MCP_SESSION_KEY_FILE, under the same rules as the Proton backend's. It needs none of
-// the server's other settings.
+// MAIL_MCP_SESSION_KEY_FILE, under the same rules as the server's. It needs none of the
+// server's other settings.
 func LoadSignIn(getenv func(string) string) (SignIn, error) {
 	var cfg Config
-	if err := errors.Join(loadProton(getenv, &cfg)...); err != nil {
+	if err := errors.Join(loadSession(getenv, &cfg)...); err != nil {
 		return SignIn{}, err
 	}
 	return SignIn{DataDir: cfg.DataDir, SessionKeyFile: cfg.SessionKeyFile}, nil
 }
 
-// loadProton reads the Proton session settings, which only the Proton backend uses.
-func loadProton(getenv func(string) string, cfg *Config) []error {
+// loadSession reads the settings of the stored Proton session.
+func loadSession(getenv func(string) string, cfg *Config) []error {
 	var errs []error
 	cfg.DataDir = getenv("MAIL_MCP_DATA_DIR")
 	if cfg.DataDir == "" {
@@ -199,20 +152,6 @@ func secret(getenv func(string) string, name string) (string, error) {
 		return "", fmt.Errorf("%s_FILE is empty", name)
 	}
 	return v, nil
-}
-
-// loopback accepts only a literal loopback IP with a port: Bridge must not be reached over a
-// network, and a hostname could resolve elsewhere.
-func loopback(addr string) error {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil || port == "" {
-		return errors.New("must be a loopback host:port such as 127.0.0.1:1143")
-	}
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
-		return errors.New("must be a loopback IP address such as 127.0.0.1")
-	}
-	return nil
 }
 
 // address accepts a bare email address and lower-cases it.

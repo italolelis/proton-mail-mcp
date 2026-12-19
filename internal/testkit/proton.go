@@ -41,7 +41,6 @@ func StartOn(t testing.TB, account *protonfake.Fake, opts ...func(*config.Config
 	t.Helper()
 	cfg := config.Config{
 		Token:            Token,
-		Backend:          config.BackendProton,
 		PrimaryAddress:   PrimaryAddress,
 		AllowedAddresses: []string{PrimaryAddress, AliasAddress},
 		Limits:           config.DefaultLimits(),
@@ -69,7 +68,6 @@ func StartAPI(t testing.TB, s *protonserver.Server, opts ...func(*config.Config)
 	}
 	cfg := config.Config{
 		Token:            Token,
-		Backend:          config.BackendProton,
 		PrimaryAddress:   s.Email,
 		AllowedAddresses: []string{s.Email},
 		Limits:           config.DefaultLimits(),

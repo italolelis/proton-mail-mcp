@@ -1,7 +1,6 @@
 package drafts
 
 import (
-	"context"
 	"errors"
 	netmail "net/mail"
 	"slices"
@@ -21,22 +20,6 @@ var (
 	ErrNoSender = errors.New("none of the mailbox owner's allowed addresses received the message being answered")
 )
 
-// maxReferences bounds the References written into a Reply draft; the root is always kept.
-const maxReferences = 20
-
-// CreateReply saves a Reply draft answering the last incoming message of t. The Mail server, not
-// the agent, chooses the sender (the owner address that received that message), the recipients
-// (its Reply-To, else its From; with replyAll, the other Thread participants in CC) and the
-// subject. It takes one unit of the draft write budget and verifies the saved draft like
-// CreateNew.
-func (s *Service) CreateReply(ctx context.Context, t threads.Thread, body string, replyAll bool) (Draft, error) {
-	_, env, err := s.identities.planReply(t, replyAll)
-	if err != nil {
-		return Draft{}, err
-	}
-	return s.create(ctx, Reply, env, body)
-}
-
 // planReply chooses what a Reply draft to t answers and builds its envelope: the parent is the
 // last incoming message, the sender the owner address that received it, the recipients its
 // Reply-To (else its From) and, with replyAll, the other participants in CC.
@@ -53,10 +36,7 @@ func (ids Identities) planReply(t threads.Thread, replyAll bool) (threads.Messag
 	if len(to) == 0 {
 		return threads.Message{}, envelope{}, ErrNoParent
 	}
-	env := envelope{
-		from: from, to: to, subject: replySubject(parent.Subject),
-		inReplyTo: parent.MessageID, references: references(parent),
-	}
+	env := envelope{from: from, to: to, subject: replySubject(parent.Subject)}
 	if replyAll {
 		env.cc = ids.otherParticipants(t, to)
 	}
@@ -169,19 +149,4 @@ func cutReplyPrefix(s string) (string, bool) {
 		return s, false
 	}
 	return strings.TrimLeft(rest[1:], " "), true
-}
-
-// references is the parent's References followed by its Message-ID, without duplicates, keeping
-// the root and the newest entries when there are too many.
-func references(parent threads.Message) []string {
-	var refs []string
-	for _, id := range append(slices.Clone(parent.References), parent.MessageID) {
-		if !slices.Contains(refs, id) {
-			refs = append(refs, id)
-		}
-	}
-	if len(refs) > maxReferences {
-		refs = append(refs[:1], refs[len(refs)-maxReferences+1:]...)
-	}
-	return refs
 }

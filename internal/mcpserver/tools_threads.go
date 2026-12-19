@@ -3,25 +3,22 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"net/mail"
 	"strings"
 	"time"
 
-	"github.com/emersion/go-message/mail"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/sanitize"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
-	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
 // Thread listing bounds.
 const (
 	defaultThreadLimit = 20
 	maxThreadLimit     = 100
-	// maxRawMessage bounds the bytes read of one message for read_thread.
-	maxRawMessage = 4 << 20
 )
 
 // threadUntrustedNote is returned with every read so an agent knows message content has no
@@ -90,7 +87,7 @@ type readThreadOut struct {
 }
 
 func registerThreads(ts *toolset) {
-	svc := ts.threads
+	index := ts.deps.Index
 
 	addTool(ts, &mcp.Tool{
 		Name: "list_threads",
@@ -115,30 +112,12 @@ func registerThreads(ts *toolset) {
 			return nil, listThreadsOut{}, toolError(ctx, audit.InvalidInput, err.Error())
 		}
 		out := listThreadsOut{Threads: []threadSummaryOut{}, Note: threadUntrustedNote}
-		if ts.deps.Index != nil {
-			// The index's Filter has the same fields and meaning as the Bridge one.
-			list, err := ts.deps.Index.List(ctx, threadindex.Filter(filter), limit)
-			if err != nil {
-				return nil, listThreadsOut{}, mailboxError(ctx, err)
-			}
-			for _, t := range list {
-				out.Threads = append(out.Threads, indexSummary(t))
-			}
-			return nil, out, nil
-		}
-		list, err := svc.Search(ctx, filter, limit)
+		list, err := index.List(ctx, filter, limit)
 		if err != nil {
 			return nil, listThreadsOut{}, mailboxError(ctx, err)
 		}
 		for _, t := range list {
-			out.Threads = append(out.Threads, threadSummaryOut{
-				ThreadID:     t.ID,
-				Subject:      untrustedLine(t.Subject()),
-				Participants: threadParticipants(t),
-				MessageCount: len(t.Messages),
-				Unread:       t.Unread(),
-				LastDate:     t.Last().Date.UTC(),
-			})
+			out.Threads = append(out.Threads, threadSummary(t))
 		}
 		return nil, out, nil
 	})
@@ -151,88 +130,62 @@ func registerThreads(ts *toolset) {
 			"them all. Unread messages stay unread.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
-		if ts.deps.Index != nil {
-			return readIndexThread(ctx, ts.deps.Index, in.ThreadID)
-		}
-		t, err := svc.Find(ctx, in.ThreadID)
-		if err != nil {
-			return nil, readThreadOut{}, mailboxError(ctx, err)
-		}
-		audit.SetThreadID(ctx, t.ID)
-
-		out := readThreadOut{ThreadID: t.ID, Subject: untrustedLine(t.Subject()), Note: threadUntrustedNote}
-		for _, m := range t.Messages {
-			body, err := renderBody(ctx, ts.deps.Mailbox, m)
-			if err != nil {
-				return nil, readThreadOut{}, mailboxError(ctx, err)
-			}
-			out.Messages = append(out.Messages, toMessageOut(m, body))
-		}
-		return nil, out, nil
+		return readThread(ctx, index, in.ThreadID)
 	})
 }
 
-// renderBody renders the first copy of m that is still in the mailbox.
-func renderBody(ctx context.Context, r mailbox.MessageReader, m threads.Message) (sanitize.Rendered, error) {
-	for _, loc := range m.Locations {
-		raw, err := r.FetchRaw(ctx, loc, maxRawMessage)
-		if errors.Is(err, mailbox.ErrMessageGone) {
-			continue
-		}
-		if err != nil {
-			return sanitize.Rendered{}, err
-		}
-		return sanitize.Render(raw, len(raw) >= maxRawMessage), nil
+// readThread is read_thread: the index finds the conversation, and each body is fetched and
+// decrypted only now. Any ID the index does not know, an ID of the header-based design
+// included, is "thread not found".
+func readThread(ctx context.Context, x *threadindex.Index, id string) (*mcp.CallToolResult, readThreadOut, error) {
+	t, err := x.Find(ctx, id)
+	if err != nil {
+		return nil, readThreadOut{}, mailboxError(ctx, err)
 	}
-	return sanitize.Rendered{Text: "[message no longer in the mailbox]"}, nil
+	audit.SetThreadID(ctx, t.ID)
+
+	out := readThreadOut{ThreadID: t.ID, Subject: untrustedLine(t.Subject()), Note: threadUntrustedNote}
+	for _, m := range t.Messages {
+		body := sanitize.Rendered{Text: "[message no longer in the mailbox]"}
+		full, err := x.FetchMessage(ctx, m.ID)
+		switch {
+		case errors.Is(err, proton.ErrNotFound):
+		case err != nil:
+			return nil, readThreadOut{}, mailboxError(ctx, err)
+		default:
+			body = sanitize.RenderText(full.MIMEType, full.Body)
+		}
+		out.Messages = append(out.Messages, messageOut(m, body))
+	}
+	return nil, out, nil
 }
 
-func toMessageOut(m threads.Message, body sanitize.Rendered) threadMessageOut {
+// messageOut describes one message of a Thread. Its metadata comes from the index,
+// so its unread state is the one listing showed.
+func messageOut(m threadindex.Message, body sanitize.Rendered) threadMessageOut {
 	o := threadMessageOut{
-		MessageID:            untrustedLine(m.MessageID),
-		Direction:            "received",
-		ReplyTo:              addressList(m.ReplyTo),
-		To:                   addressList(m.To),
-		Cc:                   addressList(m.Cc),
-		Subject:              untrustedLine(m.Subject),
-		Date:                 m.Date.UTC(),
-		Unread:               m.Unread,
-		Body:                 body.Text,
-		BodyTruncated:        body.Truncated,
-		AttachmentsTruncated: body.AttachmentsTruncated,
-		Attachments:          []threadAttachmentOut{},
+		MessageID:     untrustedLine(m.ExternalID),
+		Direction:     "received",
+		From:          untrustedLine(m.From.Address),
+		FromName:      untrustedLine(m.From.Name),
+		ReplyTo:       addressList(m.ReplyTo),
+		To:            addressList(m.To),
+		Cc:            addressList(m.CC),
+		Subject:       untrustedLine(m.Subject),
+		Date:          m.Time.UTC(),
+		Unread:        m.Unread,
+		Body:          body.Text,
+		BodyTruncated: body.Truncated,
+		Attachments:   []threadAttachmentOut{},
 	}
 	if m.Sent {
 		o.Direction = "sent"
 	}
-	if m.From != nil {
-		o.From = untrustedLine(m.From.Address)
-		o.FromName = untrustedLine(m.From.Name)
-	}
-	for _, a := range body.Attachments {
-		o.Attachments = append(o.Attachments, threadAttachmentOut(a))
-	}
 	return o
 }
 
-func threadParticipants(t threads.Thread) []string {
-	out := []string{}
-	seen := map[string]bool{}
-	for _, m := range t.Messages {
-		if m.From == nil {
-			continue
-		}
-		a := strings.ToLower(untrustedLine(m.From.Address))
-		if a != "" && !seen[a] {
-			seen[a] = true
-			out = append(out, a)
-		}
-	}
-	return out
-}
-
-// indexSummary describes a Thread of the Proton backend's index.
-func indexSummary(t threadindex.Thread) threadSummaryOut {
+// threadSummary describes a Thread for list_threads.
+func threadSummary(t threadindex.Thread) threadSummaryOut {
 	participants := []string{}
 	seen := map[string]bool{}
 	for _, m := range t.Messages {
@@ -252,7 +205,7 @@ func indexSummary(t threadindex.Thread) threadSummaryOut {
 	}
 }
 
-func addressList(list []*mail.Address) []string {
+func addressList(list []mail.Address) []string {
 	out := []string{}
 	for _, a := range list {
 		out = append(out, untrustedLine(a.Address))

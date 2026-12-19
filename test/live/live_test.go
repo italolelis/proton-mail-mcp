@@ -102,7 +102,7 @@ func TestLiveProton(t *testing.T) {
 			attachments += len(m.Attachments)
 		}
 		t.Logf("observed: list_threads counted %d messages, read_thread returned %d with %d attachments listed "+
-			"(the Proton backend lists none yet: gap from #20)", l.Threads[0].MessageCount, len(msgs), attachments)
+			"(the server lists none yet: gap from #20)", l.Threads[0].MessageCount, len(msgs), attachments)
 		if th.ThreadID != threadID || len(msgs) != l.Threads[0].MessageCount {
 			t.Errorf("read_thread = %s with %d messages, want %s with %d", th.ThreadID, len(msgs), threadID, l.Threads[0].MessageCount)
 		}
