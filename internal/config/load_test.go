@@ -280,3 +280,36 @@ func TestLoadReadsTheDraftSecretFromAFile(t *testing.T) {
 		t.Error("draft secret from file not loaded")
 	}
 }
+
+func TestLoadSignInNeedsOnlyTheProtonSessionSettings(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte(keyCanary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	only := map[string]string{"MAIL_MCP_SESSION_KEY_FILE": keyFile, "MAIL_MCP_DATA_DIR": dataDir}
+
+	cfg, err := config.LoadSignIn(func(k string) string { return only[k] })
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SessionKeyFile != keyFile || cfg.DataDir != dataDir {
+		t.Errorf("SessionKeyFile = %q, DataDir = %q; want %q, %q", cfg.SessionKeyFile, cfg.DataDir, keyFile, dataDir)
+	}
+}
+
+func TestLoadSignInRejectsASessionKeyOnTheDataVolume(t *testing.T) {
+	dataDir := t.TempDir()
+	keyOnVolume := filepath.Join(dataDir, "session-key")
+	if err := os.WriteFile(keyOnVolume, []byte(keyCanary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	only := map[string]string{"MAIL_MCP_SESSION_KEY_FILE": keyOnVolume, "MAIL_MCP_DATA_DIR": dataDir}
+
+	_, err := config.LoadSignIn(func(k string) string { return only[k] })
+
+	if err == nil || !strings.Contains(err.Error(), "MAIL_MCP_SESSION_KEY_FILE") {
+		t.Fatalf("LoadSignIn = %v, want an error naming MAIL_MCP_SESSION_KEY_FILE", err)
+	}
+}
