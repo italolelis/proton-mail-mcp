@@ -80,6 +80,7 @@ type toolset struct {
 var protonTools = map[string]bool{
 	"mailbox_status": true,
 	"list_threads":   true,
+	"read_thread":    true,
 }
 
 // addTool registers a typed tool and makes its name known to the audit log. On the Proton
