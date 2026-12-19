@@ -8,44 +8,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emersion/go-imap/v2"
-
+	"github.com/italolelis/proton-mail-mcp/internal/config"
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit"
 )
 
-// backend is a mailbox backend the behaviour tests run on: Bridge with its IMAP fake, or the
-// Proton backend with the in-memory Proton account. Until #25 removes Bridge, the listing tests
-// are the specification both must satisfy.
-type backend struct {
-	name  string
-	start func(t *testing.T) *testkit.Harness
-	// reads is set when read_thread works on the backend.
-	reads bool
-}
-
-var backends = []backend{
-	{name: "bridge", start: func(t *testing.T) *testkit.Harness { return testkit.Start(t) }, reads: true},
-	{name: "proton", start: startProtonReady, reads: true},
-}
-
-// startProtonReady starts the Proton backend and waits until its startup, the first index
-// build included, has completed.
-func startProtonReady(t *testing.T) *testkit.Harness {
+// start runs the Mail server against a fresh in-memory Proton account and waits until its
+// startup, the first index build included, has completed.
+func start(t *testing.T, opts ...func(*config.Config)) *testkit.Harness {
 	t.Helper()
-	h := testkit.StartProton(t)
+	h := testkit.Start(t, opts...)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}
 	return h
-}
-
-// onEachBackend runs test once per backend, each on a fresh harness.
-func onEachBackend(t *testing.T, test func(t *testing.T, b backend, h *testkit.Harness)) {
-	t.Helper()
-	for _, b := range backends {
-		t.Run(b.name, func(t *testing.T) { test(t, b, b.start(t)) })
-	}
 }
 
 // delivery says where a test message lands and in what state.
@@ -53,47 +29,23 @@ type delivery struct {
 	// sent puts it in Sent, as mail the owner sent; otherwise it is received in the inbox.
 	sent   bool
 	unread bool
-	// at is when it arrived: the IMAP internal date, and Proton's message time.
+	// at is Proton's message time.
 	at time.Time
 	// labels are the labels it carries, such as a Triage label.
 	labels []string
-	// folders are further copies Bridge shows it in. A Proton message is in one location
-	// only, so the Proton backend ignores them.
-	folders []string
 }
 
-// delivered identifies a delivered message on its backend.
+// delivered identifies a delivered message in the Proton account.
 type delivered struct {
-	folder   string
-	uid      imap.UID
 	protonID string
 }
 
-// deliver stores m on h's backend as d says. On Proton, the message's conversation is its
-// root as its headers name it: the first reference, else the message it replies to, else
-// itself, as Proton groups an imported message.
+// deliver stores m in h's Proton account as d says. The message's conversation is its root
+// as its headers name it: the first reference, else the message it replies to, else itself,
+// as Proton groups an imported message.
 func deliver(t *testing.T, h *testkit.Harness, m msg, d delivery) delivered {
 	t.Helper()
-	if h.Proton != nil {
-		return delivered{protonID: h.Proton.AddMessage(protonMessage(t, h, m, d)).ID}
-	}
-	folder := "INBOX"
-	if d.sent {
-		folder = "Sent"
-	}
-	flags := seen()
-	if d.unread {
-		flags = nil
-	}
-	raw := m.raw()
-	uid := h.IMAP.Append(folder, raw, flags, d.at)
-	for _, l := range d.labels {
-		h.IMAP.Append("Labels/"+l, raw, flags, d.at)
-	}
-	for _, f := range d.folders {
-		h.IMAP.Append("Folders/"+f, raw, flags, d.at)
-	}
-	return delivered{folder: folder, uid: uid}
+	return delivered{protonID: h.Proton.AddMessage(protonMessage(t, h, m, d)).ID}
 }
 
 func protonMessage(t *testing.T, h *testkit.Harness, m msg, d delivery) proton.FullMessage {
@@ -157,27 +109,20 @@ func protonLabel(t *testing.T, h *testkit.Harness, name string) proton.Label {
 	return h.Proton.AddLabel(name, proton.KindLabel)
 }
 
-// addLabel makes a label called name exist on h's backend, without any message.
+// addLabel makes a label called name exist in h's Proton account, without any message.
 func addLabel(t *testing.T, h *testkit.Harness, name string) {
 	t.Helper()
-	if h.Proton != nil {
-		protonLabel(t, h, name)
-		return
-	}
-	h.IMAP.CreateMailbox("Labels/" + name)
+	protonLabel(t, h, name)
 }
 
 // stillUnread reports whether a delivered message is unread now.
 func stillUnread(t *testing.T, h *testkit.Harness, d delivered) bool {
 	t.Helper()
-	if h.Proton != nil {
-		m, err := h.Proton.Message(context.Background(), d.protonID)
-		if err != nil {
-			t.Fatalf("message %s: %v", d.protonID, err)
-		}
-		return m.Unread
+	m, err := h.Proton.Message(context.Background(), d.protonID)
+	if err != nil {
+		t.Fatalf("message %s: %v", d.protonID, err)
 	}
-	return !h.IMAP.Seen(d.folder, d.uid)
+	return m.Unread
 }
 
 func address(t *testing.T, v string) mail.Address {

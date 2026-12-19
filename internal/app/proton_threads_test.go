@@ -20,7 +20,7 @@ func summaries(out listThreadsOut) map[string]threadSummary {
 }
 
 func TestProtonListingReflectsMailChangedBetweenCalls(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	answer := seedExchange(t, h)
 	other := deliver(t, h, msg{
 		id: "<news-1@news.test>", from: "news@news.test", to: testkit.PrimaryAddress,
@@ -79,7 +79,7 @@ func protonIDs(t *testing.T, h *testkit.Harness, conv string) []string {
 }
 
 func TestProtonListingMovedMailStaysInItsThread(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	seedExchange(t, h)
 	plan := summaries(listThreads(t, h, nil))["Project plan"]
 	work := h.Proton.AddLabel("Work", proton.KindFolder)
@@ -99,7 +99,7 @@ func TestProtonListingMovedMailStaysInItsThread(t *testing.T) {
 }
 
 func TestProtonListingCatchesUpWhenProtonAsksForARefresh(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	seedExchange(t, h)
 	wantSubjects(t, listThreads(t, h, nil), "Project plan", "Unrelated")
 
@@ -113,14 +113,14 @@ func TestProtonListingCatchesUpWhenProtonAsksForARefresh(t *testing.T) {
 }
 
 func TestProtonListingSeesMailPresentBeforeStartup(t *testing.T) {
-	account := testkit.NewProtonAccount()
+	account := testkit.NewAccount()
 	for i := range 3 {
 		account.AddMessage(proton.FullMessage{Message: proton.Message{
 			ConversationID: "conversation-busy", Subject: "Busy", From: address(t, "ann@sender.test"),
 			LabelIDs: []string{proton.InboxLabel, proton.AllMailLabel}, Time: day(1).Add(time.Duration(i) * time.Minute),
 		}})
 	}
-	h := testkit.StartProtonOn(t, account)
+	h := testkit.StartOn(t, account)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}
@@ -132,13 +132,13 @@ func TestProtonListingSeesMailPresentBeforeStartup(t *testing.T) {
 }
 
 func TestProtonListingWaitsForTheFirstIndexBuild(t *testing.T) {
-	account := testkit.NewProtonAccount()
+	account := testkit.NewAccount()
 	account.AddMessage(proton.FullMessage{Message: proton.Message{
 		Subject: "Hello", From: address(t, "ann@sender.test"),
 		LabelIDs: []string{proton.InboxLabel, proton.AllMailLabel}, Time: day(1),
 	}})
 	account.HoldMetadata()
-	h := testkit.StartProtonOn(t, account)
+	h := testkit.StartOn(t, account)
 
 	done := make(chan listThreadsOut, 1)
 	go func() { done <- listThreads(t, h, nil) }()
@@ -157,7 +157,7 @@ func TestProtonListingWaitsForTheFirstIndexBuild(t *testing.T) {
 }
 
 func TestProtonListingReportsALostSessionAndAnUnreachableProton(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	cs := h.Connect(t)
 
 	h.Proton.SignOut()
@@ -181,7 +181,7 @@ func TestProtonListingReportsALostSessionAndAnUnreachableProton(t *testing.T) {
 func TestProtonListingGroupsByTheConversationTheRealAdapterReads(t *testing.T) {
 	s := protonserver.Start(t)
 	s.SignIn()
-	h := testkit.StartProtonAPI(t, s)
+	h := testkit.StartAPI(t, s)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}

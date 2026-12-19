@@ -17,6 +17,28 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/testkit/protonserver"
 )
 
+func createDraft(t *testing.T, h *testkit.Harness) createdDraft {
+	t.Helper()
+	res := h.Call(t, h.Connect(t), "create_draft", newDraftArgs())
+	if res.IsError {
+		t.Fatalf("create_draft: %s", testkit.Text(res))
+	}
+	var got createdDraft
+	testkit.Structured(t, res, &got)
+	return got
+}
+
+func updateDraft(t *testing.T, h *testkit.Harness, args map[string]any) createdDraft {
+	t.Helper()
+	res := h.Call(t, h.Connect(t), "update_draft", args)
+	if res.IsError {
+		t.Fatalf("update_draft failed: %s", testkit.Text(res))
+	}
+	var got createdDraft
+	testkit.Structured(t, res, &got)
+	return got
+}
+
 // protonDrafts are the drafts in h's Proton account, with their bodies, oldest first.
 func protonDrafts(h *testkit.Harness) []proton.FullMessage { return h.Proton.Drafts() }
 
@@ -33,8 +55,7 @@ func trashed(t *testing.T, h *testkit.Harness) int {
 }
 
 func TestProtonUpdateDraftChangesANewDraftInPlace(t *testing.T) {
-	// The Proton harness leaves the Bridge draft-replacement switch off: it does not apply here.
-	h := startProtonReady(t)
+	h := start(t)
 	old := createDraft(t, h)
 	before := protonDrafts(h)
 
@@ -74,7 +95,7 @@ func TestProtonUpdateDraftChangesANewDraftInPlace(t *testing.T) {
 }
 
 func TestProtonUpdateReplyDraftChangesTheBodyAndKeepsItInTheThread(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	seedExchange(t, h)
 	old := saveReply(t, h, map[string]any{"thread_id": threadIDOf(t, h, "Project plan"), "body": "First try.\n"})
 	before := savedDrafts(t, h)[0]
@@ -106,7 +127,7 @@ func TestProtonUpdateReplyDraftChangesTheBodyAndKeepsItInTheThread(t *testing.T)
 }
 
 func TestProtonUpdateDraftRefusesTheOwnersDraftsAndForbiddenChanges(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	seedExchange(t, h)
 	reply := saveReply(t, h, map[string]any{"thread_id": threadIDOf(t, h, "Project plan"), "body": "Reply.\n"})
 	created := createDraft(t, h)
@@ -171,7 +192,7 @@ func TestProtonUpdateDraftRefusesTheOwnersDraftsAndForbiddenChanges(t *testing.T
 }
 
 func TestProtonDraftUpdatesCountTowardTheSharedDraftBudget(t *testing.T) {
-	h := testkit.StartProton(t, func(c *config.Config) { c.Limits.DraftWritesPerHour = 2 })
+	h := testkit.Start(t, func(c *config.Config) { c.Limits.DraftWritesPerHour = 2 })
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}
@@ -194,7 +215,7 @@ func TestProtonDraftUpdatesCountTowardTheSharedDraftBudget(t *testing.T) {
 }
 
 func TestProtonUpdateDraftAuditRecordsCarryNoDraftContent(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	old := createDraft(t, h)
 	cs := h.Connect(t)
 
@@ -239,7 +260,7 @@ func TestProtonUpdateDraftAuditRecordsCarryNoDraftContent(t *testing.T) {
 func TestProtonUpdateDraftRoundTripsThroughTheRealAdapter(t *testing.T) {
 	s := protonserver.Start(t)
 	s.SignIn()
-	h := testkit.StartProtonAPI(t, s)
+	h := testkit.StartAPI(t, s)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}

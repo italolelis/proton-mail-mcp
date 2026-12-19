@@ -128,7 +128,7 @@ func refreshToken(t *testing.T, cfg config.Config) string {
 func process(t *testing.T, e env, name string, fn func(t *testing.T, h *testkit.Harness, cs *mcp.ClientSession)) {
 	t.Helper()
 	step(t, name, func(t *testing.T) {
-		h := testkit.ServeProton(t, e.cfg)
+		h := testkit.Serve(t, e.cfg)
 		if err := h.WaitStartupWithin(t, startupWait); err != nil {
 			t.Fatalf("startup: %v", err)
 		}
