@@ -8,7 +8,7 @@
 // deadline. Nothing here changes the mailbox: unread state, labels and locations stay as
 // they are.
 //
-// Interface for the tools: New, Build, Built, Poll, List, Find, FetchMessage, Thread and
+// Interface for the tools: New, Build, Built, Poll, List, Find, Drafts, FetchMessage, Thread and
 // Message.
 package threadindex
 
@@ -295,6 +295,23 @@ func (x *Index) Find(ctx context.Context, id string) (Thread, error) {
 		return Thread{}, ErrNotFound
 	}
 	return ts[0], nil
+}
+
+// Drafts returns the account's drafts whose ExternalID match accepts, Trash left out, after
+// catching up on pending changes.
+func (x *Index) Drafts(ctx context.Context, match func(externalID string) bool) ([]proton.Message, error) {
+	if err := x.fresh(ctx); err != nil {
+		return nil, err
+	}
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	var out []proton.Message
+	for _, m := range x.messages {
+		if m.Draft && !slices.Contains(m.LabelIDs, proton.TrashLabel) && match(m.ExternalID) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 // FetchMessage fetches and decrypts one message's body from the account, leaving its unread
