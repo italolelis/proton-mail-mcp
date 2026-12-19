@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 0002 (delete this file when the Bridge path is removed)
 ---
 
 # Access Proton Mail through Bridge IMAP

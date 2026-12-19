@@ -31,8 +31,8 @@ _Avoid_: bridge password, IMAP password, app password
 ### Mail
 
 **Thread**:
-A conversation: an original message and every reply to it, in the inbox and in Sent. The unit an agent reads, labels
-and replies to.
+An original message and every reply to it, in the inbox and in Sent, exactly as Proton Mail groups them into one
+conversation. The unit an agent reads, labels and replies to.
 _Avoid_: conversation, message chain, email (when the whole exchange is meant)
 
 **Triage label**:
