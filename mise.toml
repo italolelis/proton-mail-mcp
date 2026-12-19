@@ -2,10 +2,10 @@
 go = "1.27.5"
 
 [tasks.test]
-description = "Unit and MCP-surface tests, plus vet with and without the integration tag"
+description = "Unit and MCP-surface tests, plus vet with and without the live tag"
 run = [
   "go vet ./...",
-  "go vet -tags integration ./...",
+  "go vet -tags live ./...",
   "go test -race ./...",
 ]
 
