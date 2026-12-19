@@ -81,10 +81,12 @@ type toolset struct {
 // tool here once its Proton implementation lands; until then the tool stays listed with its
 // schema but refuses every call on that backend.
 var protonTools = map[string]bool{
-	"mailbox_status": true,
-	"list_threads":   true,
-	"read_thread":    true,
-	"label_thread":   true,
+	"mailbox_status":   true,
+	"list_threads":     true,
+	"read_thread":      true,
+	"label_thread":     true,
+	"create_draft":     true,
+	"save_reply_draft": true,
 }
 
 // addTool registers a typed tool and makes its name known to the audit log. On the Proton

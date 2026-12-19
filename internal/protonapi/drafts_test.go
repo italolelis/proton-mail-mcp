@@ -117,6 +117,34 @@ func TestANewDraftHasNoParentAndIsUpdatedInPlace(t *testing.T) {
 	}
 }
 
+func TestADraftKeepsItsBlindCopies(t *testing.T) {
+	s := protonserver.Start(t)
+	s.SignIn()
+	ctx := context.Background()
+	a := s.Account()
+
+	draft, err := a.CreateDraft(ctx, proton.Draft{
+		AddressID:  s.AddressID,
+		From:       mail.Address{Address: s.Email},
+		To:         []mail.Address{{Address: "bob@sender.test"}},
+		BCC:        []mail.Address{{Address: "cleo@sender.test"}},
+		Subject:    "Hello",
+		Body:       "Words",
+		ExternalID: "marker.789@mail-mcp",
+	})
+	if err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	full, err := a.FetchMessage(ctx, draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.BCC) != 1 || full.BCC[0].Address != "cleo@sender.test" {
+		t.Errorf("draft BCC = %v, want cleo@sender.test", full.BCC)
+	}
+}
+
 func TestUpdatingAMissingDraftIsNotFound(t *testing.T) {
 	s := protonserver.Start(t)
 	s.SignIn()

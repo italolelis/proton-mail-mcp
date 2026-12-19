@@ -30,29 +30,40 @@ const maxReferences = 20
 // subject. It takes one unit of the draft write budget and verifies the saved draft like
 // CreateNew.
 func (s *Service) CreateReply(ctx context.Context, t threads.Thread, body string, replyAll bool) (Draft, error) {
+	_, env, err := s.identities.planReply(t, replyAll)
+	if err != nil {
+		return Draft{}, err
+	}
+	return s.create(ctx, Reply, env, body)
+}
+
+// planReply chooses what a Reply draft to t answers and builds its envelope: the parent is the
+// last incoming message, the sender the owner address that received it, the recipients its
+// Reply-To (else its From) and, with replyAll, the other participants in CC.
+func (ids Identities) planReply(t threads.Thread, replyAll bool) (threads.Message, envelope, error) {
 	parent, ok := lastIncoming(t)
 	if !ok {
-		return Draft{}, ErrNoParent
+		return threads.Message{}, envelope{}, ErrNoParent
 	}
-	from, ok := s.receiver(parent)
+	from, ok := ids.receiver(parent)
 	if !ok {
-		return Draft{}, ErrNoSender
+		return threads.Message{}, envelope{}, ErrNoSender
 	}
-	to := s.replyTargets(parent)
+	to := ids.replyTargets(parent)
 	if len(to) == 0 {
-		return Draft{}, ErrNoParent
+		return threads.Message{}, envelope{}, ErrNoParent
 	}
 	env := envelope{
 		from: from, to: to, subject: replySubject(parent.Subject),
 		inReplyTo: parent.MessageID, references: references(parent),
 	}
 	if replyAll {
-		env.cc = s.otherParticipants(t, to)
+		env.cc = ids.otherParticipants(t, to)
 	}
 	if err := env.validate(); err != nil {
-		return Draft{}, err
+		return threads.Message{}, envelope{}, err
 	}
-	return s.create(ctx, Reply, env, body)
+	return parent, env, nil
 }
 
 // lastIncoming is the newest message of t that the owner did not write and that can be answered.
@@ -67,9 +78,9 @@ func lastIncoming(t threads.Thread) (threads.Message, bool) {
 }
 
 // receiver is the owner address in m's To, then Cc.
-func (s *Service) receiver(m threads.Message) (*mail.Address, bool) {
+func (ids Identities) receiver(m threads.Message) (*mail.Address, bool) {
 	for _, a := range slices.Concat(m.To, m.Cc) {
-		if addr := strings.ToLower(a.Address); slices.Contains(s.identities.Allowed, addr) {
+		if addr := strings.ToLower(a.Address); slices.Contains(ids.Allowed, addr) {
 			return &mail.Address{Address: addr}, true
 		}
 	}
@@ -77,16 +88,16 @@ func (s *Service) receiver(m threads.Message) (*mail.Address, bool) {
 }
 
 // replyTargets are m's Reply-To addresses, else its From, without the owner's addresses.
-func (s *Service) replyTargets(m threads.Message) []*mail.Address {
-	if to := s.clean(m.ReplyTo, nil); len(to) > 0 {
+func (ids Identities) replyTargets(m threads.Message) []*mail.Address {
+	if to := ids.clean(m.ReplyTo, nil); len(to) > 0 {
 		return to
 	}
-	return s.clean([]*mail.Address{m.From}, nil)
+	return ids.clean([]*mail.Address{m.From}, nil)
 }
 
 // otherParticipants are every address in t's From, Reply-To, To and Cc that is not in direct and
 // not the owner's.
-func (s *Service) otherParticipants(t threads.Thread, direct []*mail.Address) []*mail.Address {
+func (ids Identities) otherParticipants(t threads.Thread, direct []*mail.Address) []*mail.Address {
 	var all []*mail.Address
 	for _, m := range t.Messages {
 		if m.From != nil {
@@ -94,17 +105,17 @@ func (s *Service) otherParticipants(t threads.Thread, direct []*mail.Address) []
 		}
 		all = slices.Concat(all, m.ReplyTo, m.To, m.Cc)
 	}
-	return s.clean(all, direct)
+	return ids.clean(all, direct)
 }
 
 // clean returns the valid, unique bare addresses of list that are neither in exclude nor the
 // owner's.
-func (s *Service) clean(list, exclude []*mail.Address) []*mail.Address {
+func (ids Identities) clean(list, exclude []*mail.Address) []*mail.Address {
 	skip := map[string]bool{}
-	for _, a := range s.identities.Allowed {
+	for _, a := range ids.Allowed {
 		skip[strings.ToLower(a)] = true
 	}
-	skip[strings.ToLower(s.identities.Primary)] = true
+	skip[strings.ToLower(ids.Primary)] = true
 	for _, a := range exclude {
 		skip[strings.ToLower(a.Address)] = true
 	}

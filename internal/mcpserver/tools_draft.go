@@ -34,23 +34,35 @@ type draftOut struct {
 // draftService builds the Server draft service. Every caller shares the draft write budget,
 // because the budget lives in the shared Limiter keyed by mailbox.
 func draftService(d Deps) *drafts.Service {
-	return drafts.NewService(
-		d.Mailbox,
-		drafts.NewCodec(d.Config.DraftSecret),
-		quota.NewBudget(d.Quota, quota.DraftWrites, d.Config.Bridge.Username, d.Config.Limits.DraftWritesPerHour),
-		drafts.Identities{Primary: d.Config.PrimaryAddress, Allowed: d.Config.AllowedAddresses},
-	)
+	return drafts.NewService(d.Mailbox, drafts.NewCodec(d.Config.DraftSecret), draftBudget(d), draftIdentities(d))
+}
+
+// protonDraftService builds the Server draft service of the Proton backend, sharing the same
+// draft write budget.
+func protonDraftService(d Deps) *drafts.ProtonService {
+	return drafts.NewProtonService(d.Account, drafts.NewCodec(d.Config.DraftSecret), draftBudget(d), draftIdentities(d))
+}
+
+func draftBudget(d Deps) quota.Budget {
+	return quota.NewBudget(d.Quota, quota.DraftWrites, d.Config.Bridge.Username, d.Config.Limits.DraftWritesPerHour)
+}
+
+func draftIdentities(d Deps) drafts.Identities {
+	return drafts.Identities{Primary: d.Config.PrimaryAddress, Allowed: d.Config.AllowedAddresses}
 }
 
 func registerCreateDraft(ts *toolset) {
-	svc := draftService(ts.deps)
+	create := draftService(ts.deps).CreateNew
+	if ts.deps.Account != nil {
+		create = protonDraftService(ts.deps).CreateNew
+	}
 	addTool(ts, &mcp.Tool{
 		Name: "create_draft",
 		Description: "Save an unsent New draft (one that starts a new Thread) in Drafts for the owner to review. " +
 			"It is never sent. from defaults to the primary address and must be one of the owner's allowed addresses. " +
 			"Each call counts toward the hourly draft write limit.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createDraftIn) (*mcp.CallToolResult, draftOut, error) {
-		d, err := svc.CreateNew(ctx, drafts.NewDraft{
+		d, err := create(ctx, drafts.NewDraft{
 			From: in.From, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body,
 		})
 		if err != nil {

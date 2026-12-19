@@ -135,6 +135,7 @@ func protonMessage(t *testing.T, h *testkit.Harness, m msg, d delivery) proton.F
 			From:           address(t, m.from),
 			To:             addresses(t, m.to),
 			CC:             addresses(t, m.cc),
+			ReplyTo:        addresses(t, m.replyTo),
 			Time:           d.at,
 			Unread:         d.unread,
 			Sent:           d.sent,

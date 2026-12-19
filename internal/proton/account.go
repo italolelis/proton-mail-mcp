@@ -193,6 +193,7 @@ type Draft struct {
 	From      mail.Address
 	To        []mail.Address
 	CC        []mail.Address
+	BCC       []mail.Address
 	Subject   string
 	// Body is plain text.
 	Body string
