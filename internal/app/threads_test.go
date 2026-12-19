@@ -58,6 +58,7 @@ type msg struct {
 	internalID                      string
 	contentType                     string
 	body                            string
+	replyTo                         string
 }
 
 var base = time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
@@ -73,6 +74,7 @@ func (m msg) raw() string {
 	w("From", m.from)
 	w("To", m.to)
 	w("Cc", m.cc)
+	w("Reply-To", m.replyTo)
 	w("Subject", m.subject)
 	w("Date", m.date)
 	w("In-Reply-To", m.inReplyTo)

@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/italolelis/proton-mail-mcp/internal/config"
+	"github.com/italolelis/proton-mail-mcp/internal/drafts"
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit"
 )
@@ -82,8 +83,8 @@ func TestCreateDraftSavesAnUnsentNewDraftFromThePrimaryAddress(t *testing.T) {
 		if d.body != "Hi Ana,\nthe numbers are attached.\n" {
 			t.Errorf("body = %q", d.body)
 		}
-		if !strings.HasPrefix(d.messageID, got.DraftID+".") {
-			t.Errorf("draft Message-ID %q does not carry the draft_id %q", d.messageID, got.DraftID)
+		if serverDraftID(t, h, d) != got.DraftID {
+			t.Errorf("saved draft's Message-ID %q is not the Server draft marker of %q", d.messageID, got.DraftID)
 		}
 		if h.Proton != nil && (d.parentID != "" || d.action != proton.NoAction) {
 			t.Errorf("New draft created with parent %q action %v, want none", d.parentID, d.action)
@@ -176,6 +177,20 @@ func sentCount(t *testing.T, h *testkit.Harness) int {
 		}
 	}
 	return n
+}
+
+// serverDraftID is the draft ID that a saved draft's marker proves this Mail server made, or
+// "" when it carries none. On Proton the marker is the ExternalID, which must be bare.
+func serverDraftID(t *testing.T, h *testkit.Harness, d savedDraft) string {
+	t.Helper()
+	if h.Proton != nil && strings.ContainsAny(d.messageID, "<>") {
+		t.Errorf("ExternalID %q has angle brackets, which Proton refuses", d.messageID)
+	}
+	m, err := drafts.NewCodec(testkit.DraftSecret).Verify(d.messageID)
+	if err != nil {
+		return ""
+	}
+	return m.ID
 }
 
 // mailboxDown makes h's backend unreachable.
