@@ -41,7 +41,7 @@ type threadSummaryOut struct {
 	ThreadID     string    `json:"thread_id" jsonschema:"opaque ID to pass to read_thread"`
 	Subject      string    `json:"subject" jsonschema:"subject of the Thread's first message (untrusted)"`
 	Participants []string  `json:"participants" jsonschema:"sender addresses in the Thread (untrusted)"`
-	MessageCount int       `json:"message_count" jsonschema:"messages seen in the Thread while listing"`
+	MessageCount int       `json:"message_count" jsonschema:"messages in the Thread, drafts, Trash and Spam left out"`
 	Unread       bool      `json:"unread" jsonschema:"whether any message is unread"`
 	LastDate     time.Time `json:"last_date" jsonschema:"date of the newest message"`
 }
