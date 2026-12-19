@@ -16,30 +16,39 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/access"
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/config"
-	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
-	"github.com/italolelis/proton-mail-mcp/internal/threads"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
 // Version is reported to MCP clients.
 const Version = "0.1.0"
 
+// DefaultCallTimeout bounds a tool call whose request brings no deadline of its own. Each tool
+// call runs under one deadline, so Proton's back-off and the index's waits end with it.
+const DefaultCallTimeout = 30 * time.Second
+
 // Deps are what tools need.
 type Deps struct {
-	Config  config.Config
-	Mailbox *imapbridge.Client
-	Access  *access.Assessor
-	Audit   *audit.Logger
-	Quota   *quota.Limiter
+	Config config.Config
+	// Index owns the Threads.
+	Index  *threadindex.Index
+	Access access.Checker
+	Audit  *audit.Logger
+	Quota  *quota.Limiter
+	// Account is the Proton account.
+	Account proton.Account
+	// CallTimeout bounds a tool call whose request brings no deadline of its own; zero means
+	// DefaultCallTimeout.
+	CallTimeout time.Duration
 }
 
 // New builds the MCP server with every tool registered.
 func New(deps Deps) *mcp.Server {
 	ts := &toolset{
-		srv:     mcp.NewServer(&mcp.Implementation{Name: "mail-mcp", Version: Version}, nil),
-		deps:    deps,
-		threads: threads.New(deps.Mailbox, deps.Config.AllowedAddresses),
-		names:   map[string]bool{},
+		srv:   mcp.NewServer(&mcp.Implementation{Name: "mail-mcp", Version: Version}, nil),
+		deps:  deps,
+		names: map[string]bool{},
 	}
 
 	registerStatus(ts)
@@ -49,7 +58,11 @@ func New(deps Deps) *mcp.Server {
 	registerSaveReplyDraft(ts)
 	registerUpdateDraft(ts)
 
-	ts.srv.AddReceivingMiddleware(auditMiddleware(deps.Audit, ts.names))
+	timeout := deps.CallTimeout
+	if timeout <= 0 {
+		timeout = DefaultCallTimeout
+	}
+	ts.srv.AddReceivingMiddleware(auditMiddleware(deps.Audit, ts.names), deadlineMiddleware(timeout))
 	return ts.srv
 }
 
@@ -63,11 +76,9 @@ func Handler(deps Deps) http.Handler {
 
 // toolset is what a register function adds its tool to.
 type toolset struct {
-	srv  *mcp.Server
-	deps Deps
-	// threads finds Threads for every tool that reads or acts on one.
-	threads *threads.Service
-	names   map[string]bool
+	srv   *mcp.Server
+	deps  Deps
+	names map[string]bool
 }
 
 // addTool registers a typed tool and makes its name known to the audit log.
@@ -112,6 +123,20 @@ func auditMiddleware(log *audit.Logger, known map[string]bool) mcp.Middleware {
 			}
 			log.ToolCall(ctx, tool, call.ThreadID(), outcome, time.Since(start))
 			return res, err
+		}
+	}
+}
+
+// deadlineMiddleware gives a tool call whose request has no deadline the deadline timeout.
+func deadlineMiddleware(timeout time.Duration) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if _, ok := ctx.Deadline(); method == "tools/call" && !ok {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, timeout)
+				defer cancel()
+			}
+			return next(ctx, method, req)
 		}
 	}
 }

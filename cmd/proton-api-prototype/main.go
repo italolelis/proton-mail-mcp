@@ -24,7 +24,7 @@ func main() {
 	if err := run(); err != nil {
 		var apiErr *proton.APIError
 		if errors.As(err, &apiErr) && apiErr.IsHVError() {
-			log.Fatal("Proton requires human verification (code 9001)")
+			log.Fatalf("Proton still requires human verification (code 9001): %v", err)
 		}
 		log.Fatal(err)
 	}
@@ -162,25 +162,53 @@ func login(ctx context.Context, manager *proton.Manager, state *session, input *
 		return err
 	}
 	defer clear(password)
-	client, auth, err := manager.NewClientWithLogin(ctx, string(username), password)
-	if err != nil {
-		return fmt.Errorf("SRP login: %w", err)
-	}
-	defer client.Close()
-	client.AddAuthHandler(func(updated proton.Auth) { auth = updated })
-	fmt.Printf("SRP login accepted; password mode=%d, 2FA mode=%d\n", auth.PasswordMode, auth.TwoFA.Enabled)
 
-	if auth.TwoFA.Enabled&proton.HasTOTP != 0 {
-		code, err := prompt(input, "Current TOTP code", true)
+	// Proton may challenge the SRP step or the first user request. Either way the whole
+	// login is repeated with the challenge token, as Bridge's CLI does.
+	var (
+		client *proton.Client
+		auth   proton.Auth
+		user   proton.User
+	)
+	defer func() {
+		if client != nil {
+			client.Close()
+		}
+	}()
+	err = retryOnHumanVerification(os.Stderr, input, func(hv *proton.APIHVDetails) error {
+		if client != nil {
+			client.Close()
+			client = nil
+		}
+		next, nextAuth, err := manager.NewClientWithLoginWithHVToken(ctx, string(username), password, hv)
 		if err != nil {
-			return err
+			return fmt.Errorf("SRP login: %w", err)
 		}
-		if err := client.Auth2FA(ctx, proton.Auth2FAReq{TwoFactorCode: string(code)}); err != nil {
-			return fmt.Errorf("TOTP: %w", err)
+		client, auth = next, nextAuth
+		client.AddAuthHandler(func(updated proton.Auth) { auth = updated })
+		fmt.Printf("SRP login accepted; human verification token sent=%t, password mode=%d, 2FA mode=%d\n", hv != nil, auth.PasswordMode, auth.TwoFA.Enabled)
+
+		if auth.TwoFA.Enabled&proton.HasTOTP != 0 {
+			code, err := prompt(input, "Current TOTP code", true)
+			if err != nil {
+				return err
+			}
+			if err := client.Auth2FA(ctx, proton.Auth2FAReq{TwoFactorCode: string(code)}); err != nil {
+				return fmt.Errorf("TOTP: %w", err)
+			}
+			fmt.Println("TOTP accepted")
+		} else if auth.TwoFA.Enabled != 0 {
+			return errors.New("this account requires a second factor other than TOTP")
 		}
-		fmt.Println("TOTP accepted")
-	} else if auth.TwoFA.Enabled != 0 {
-		return errors.New("this account requires a second factor other than TOTP")
+
+		user, err = client.GetUserWithHV(ctx, hv)
+		if err != nil {
+			return fmt.Errorf("get user: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 
 	mailboxPassword := password
@@ -190,10 +218,6 @@ func login(ctx context.Context, manager *proton.Manager, state *session, input *
 			return err
 		}
 		defer clear(mailboxPassword)
-	}
-	user, err := client.GetUser(ctx)
-	if err != nil {
-		return fmt.Errorf("get user: %w", err)
 	}
 	salts, err := client.GetSalts(ctx)
 	if err != nil {

@@ -22,9 +22,9 @@ func registerSaveReplyDraft(ts *toolset) {
 			"The server answers the Thread's last incoming message: it writes to that message's Reply-To (else From), " +
 			"sends from the owner address that received it and uses one \"Re:\" subject prefix. reply_all adds the " +
 			"Thread's other participants as CC, never the owner's addresses. Each call counts toward the hourly " +
-			"draft write limit. Proton Mail may show the draft apart from the rest of the Thread.",
+			"draft write limit.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveReplyDraftIn) (*mcp.CallToolResult, draftOut, error) {
-		t, err := ts.threads.Find(ctx, in.ThreadID)
+		t, err := ts.deps.Index.Find(ctx, in.ThreadID)
 		if err != nil {
 			return nil, draftOut{}, mailboxError(ctx, err)
 		}

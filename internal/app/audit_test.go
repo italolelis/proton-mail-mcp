@@ -30,11 +30,11 @@ func toolCalls(t *testing.T, h *testkit.Harness) []map[string]any {
 }
 
 func TestEachToolCallWritesOneAuditRecordWithItsOutcome(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	cs := h.Connect(t)
 
 	h.Call(t, cs, "mailbox_status", nil)
-	h.IMAP.Down()
+	h.Proton.Down()
 	h.Call(t, cs, "mailbox_status", nil)
 
 	recs := toolCalls(t, h)
@@ -55,7 +55,7 @@ func TestEachToolCallWritesOneAuditRecordWithItsOutcome(t *testing.T) {
 }
 
 func TestRejectedCallsAreAudited(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	cs := h.Connect(t)
 
 	res := h.Call(t, cs, "mailbox_status", map[string]any{"unexpected": "x"})
@@ -81,7 +81,7 @@ func TestRejectedCallsAreAudited(t *testing.T) {
 }
 
 func TestUnauthenticatedRequestsAreAudited(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 
 	req, _ := http.NewRequest(http.MethodPost, h.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	req.Header.Set("Authorization", "Bearer guessed-token-canary")
@@ -106,19 +106,18 @@ func TestUnauthenticatedRequestsAreAudited(t *testing.T) {
 }
 
 func TestAuditRecordsCarryNoMailboxContentOrSecrets(t *testing.T) {
-	h := testkit.Start(t)
-	h.IMAP.CreateMailbox("Labels/Triage: Reply")
+	h := start(t)
 	cs := h.Connect(t)
 
 	h.Call(t, cs, "mailbox_status", nil)
 	h.Call(t, cs, "mailbox_status", map[string]any{"probe": "body-canary alias@example.test"})
-	h.IMAP.SignOut()
+	h.Proton.SignOut()
 	h.Call(t, cs, "mailbox_status", nil)
 
 	log := h.AuditLog()
 	for _, secret := range []string{
-		testkit.Token, h.IMAP.Password(), h.IMAP.Username(), testkit.PrimaryAddress, testkit.AliasAddress,
-		"body-canary", "Triage: Reply", h.IMAP.Addr(),
+		testkit.Token, testkit.DraftSecret, testkit.PrimaryAddress, testkit.AliasAddress, testkit.UnlistedAddress,
+		"body-canary", "Triage: Reply",
 	} {
 		if strings.Contains(log, secret) {
 			t.Errorf("audit log contains %q", secret)
@@ -145,7 +144,7 @@ func threadRefs(t *testing.T, h *testkit.Harness) []string {
 }
 
 func TestAuditRecordsAStableKeyedReferenceInsteadOfTheThreadID(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h)
 	id := threadIDOf(t, h, "Project plan")
 	cs := h.Connect(t)
@@ -160,7 +159,7 @@ func TestAuditRecordsAStableKeyedReferenceInsteadOfTheThreadID(t *testing.T) {
 		t.Fatalf("thread_id values = %q, want one non-empty value for every call on the Thread", got)
 	}
 	log := h.AuditLog()
-	// The Thread ID encodes the root Message-ID, which can carry an address.
+	// A Thread ID is chosen by Proton and may carry anything, such as the root Message-ID.
 	for _, leak := range []string{id, "plan-1@sender.test", "sender.test", "ann@"} {
 		if strings.Contains(log, leak) {
 			t.Errorf("audit log contains %q", leak)
@@ -168,7 +167,7 @@ func TestAuditRecordsAStableKeyedReferenceInsteadOfTheThreadID(t *testing.T) {
 	}
 
 	// Another server secret gives another reference, so the value cannot be recomputed without it.
-	other := testkit.Start(t, func(c *config.Config) { c.DraftSecret = "another-draft-secret-0123456789abcdef" })
+	other := start(t, func(c *config.Config) { c.DraftSecret = "another-draft-secret-0123456789abcdef" })
 	seedExchange(t, other)
 	if otherID := threadIDOf(t, other, "Project plan"); otherID != id {
 		t.Fatalf("the same seeded Thread got IDs %q and %q", id, otherID)

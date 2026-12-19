@@ -2,9 +2,9 @@
 //
 // The API accepts only typed, non-sensitive fields: a tool name, a Thread ID and an outcome from
 // a fixed set. There is no way to pass arguments, error text, message content, addresses, tokens
-// or credentials, so none can leak into the record. A Thread ID encodes its root Message-ID,
-// which can carry an address, so the record holds a keyed hash of it instead: the same Thread
-// always gets the same value, and only a holder of the key can tell which Thread it was.
+// or credentials, so none can leak into the record. A Thread ID names a conversation in the
+// mailbox, so the record holds a keyed hash of it instead: the same Thread always gets the same
+// value, and only a holder of the key can tell which Thread it was.
 package audit
 
 import (
@@ -29,8 +29,6 @@ const (
 	LimitExceeded      Outcome = "limit_exceeded"
 	NotFound           Outcome = "not_found"
 	Forbidden          Outcome = "forbidden"
-	Partial            Outcome = "partial"
-	Conflict           Outcome = "conflict"
 	BackendUnavailable Outcome = "backend_unavailable"
 	BackendError       Outcome = "backend_error"
 	InternalError      Outcome = "internal_error"

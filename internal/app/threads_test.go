@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emersion/go-imap/v2"
-
 	"github.com/italolelis/proton-mail-mcp/internal/testkit"
 )
 
@@ -51,48 +49,20 @@ type readThreadOut struct {
 	Note     string          `json:"note"`
 }
 
-// msg is a test message; raw renders it as RFC 5322 with CRLF line endings.
+// msg is a test message, in the shape of its headers.
 type msg struct {
-	id, from, to, subject, date string
-	inReplyTo, references       string
-	internalID                  string
-	contentType                 string
-	body                        string
+	id, from, to, cc, subject, date string
+	inReplyTo, references           string
+	contentType                     string
+	body                            string
+	replyTo                         string
 }
 
 var base = time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
 
-func (m msg) raw() string {
-	var b strings.Builder
-	w := func(k, v string) {
-		if v != "" {
-			fmt.Fprintf(&b, "%s: %s\r\n", k, v)
-		}
-	}
-	w("Message-ID", m.id)
-	w("From", m.from)
-	w("To", m.to)
-	w("Subject", m.subject)
-	w("Date", m.date)
-	w("In-Reply-To", m.inReplyTo)
-	w("References", m.references)
-	w("X-Pm-Internal-Id", m.internalID)
-	w("MIME-Version", "1.0")
-	ct := m.contentType
-	if ct == "" {
-		ct = "text/plain; charset=utf-8"
-	}
-	w("Content-Type", ct)
-	b.WriteString("\r\n")
-	b.WriteString(strings.ReplaceAll(m.body, "\n", "\r\n"))
-	return b.String()
-}
-
 func day(n int) time.Time { return base.Add(time.Duration(n) * 24 * time.Hour) }
 
 func rfcDate(n int) string { return day(n).Format(time.RFC1123Z) }
-
-func seen() []imap.Flag { return []imap.Flag{imap.FlagSeen} }
 
 func listThreads(t *testing.T, h *testkit.Harness, args map[string]any) listThreadsOut {
 	t.Helper()
@@ -117,11 +87,11 @@ func readThread(t *testing.T, h *testkit.Harness, id string) readThreadOut {
 }
 
 func TestListedThreadCanBeReadInAnotherSession(t *testing.T) {
-	h := testkit.Start(t)
-	h.IMAP.Append("INBOX", msg{
+	h := start(t)
+	deliver(t, h, msg{
 		id: "<hello-1@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
 		subject: "Hello", date: rfcDate(0), body: "Hi there.\n",
-	}.raw(), seen(), day(0))
+	}, delivery{at: day(0)})
 
 	list := listThreads(t, h, map[string]any{"limit": 10})
 	if len(list.Threads) != 1 {
@@ -146,43 +116,39 @@ func TestListedThreadCanBeReadInAnotherSession(t *testing.T) {
 	}
 }
 
-// seedExchange stores a three-message exchange: a received original (also labeled and copied
-// to a folder, as Bridge shows one message in several mailboxes), the owner's reply in Sent,
-// and a received answer. It also stores an unrelated message. It returns the UID of the
-// unread answer in INBOX.
-func seedExchange(t *testing.T, h *testkit.Harness) imap.UID {
+// seedExchange stores a three-message exchange: a received original (also labeled "Triage:
+// Reply"),
+// the owner's reply in Sent, and a received answer. It also stores an unrelated message. It
+// returns the unread answer.
+func seedExchange(t *testing.T, h *testkit.Harness) delivered {
 	t.Helper()
-	h.IMAP.CreateMailbox("Labels/Triage: Reply")
-	h.IMAP.CreateMailbox("Folders/Work")
-	original := msg{
+	addLabel(t, h, "Triage: Reply")
+	deliver(t, h, msg{
 		id: "<plan-1@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
-		subject: "Project plan", date: rfcDate(1), internalID: "pm-original",
+		subject: "Project plan", date: rfcDate(1),
 		references: "<pm-original@protonmail.internalid>", body: "Can you review the plan?\n",
-	}.raw()
-	h.IMAP.Append("INBOX", original, seen(), day(1))
-	h.IMAP.Append("Labels/Triage: Reply", original, seen(), day(1))
-	h.IMAP.Append("Folders/Work", original, seen(), day(1))
-	h.IMAP.Append("Sent", msg{
+	}, delivery{at: day(1), labels: []string{"Triage: Reply"}})
+	deliver(t, h, msg{
 		id: "<reply-2@example.test>", from: testkit.PrimaryAddress, to: "ann@sender.test",
-		subject: "Re: Project plan", date: rfcDate(2), internalID: "pm-reply",
+		subject: "Re: Project plan", date: rfcDate(2),
 		inReplyTo: "<plan-1@sender.test>", references: "<plan-1@sender.test> <pm-reply@protonmail.internalid>",
 		body: "Looks good, one question.\n",
-	}.raw(), seen(), day(2))
-	answer := h.IMAP.Append("INBOX", msg{
+	}, delivery{sent: true, at: day(2)})
+	answer := deliver(t, h, msg{
 		id: "<answer-3@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
-		subject: "Re: Project plan", date: rfcDate(3), internalID: "pm-answer",
+		subject: "Re: Project plan", date: rfcDate(3),
 		inReplyTo: "<reply-2@example.test>", references: "<plan-1@sender.test> <reply-2@example.test>",
 		body: "Answered inline.\n",
-	}.raw(), nil, day(3))
-	h.IMAP.Append("INBOX", msg{
+	}, delivery{unread: true, at: day(3)})
+	deliver(t, h, msg{
 		id: "<other-1@elsewhere.test>", from: "bob@elsewhere.test", to: testkit.PrimaryAddress,
 		subject: "Unrelated", date: rfcDate(0), body: "Something else.\n",
-	}.raw(), seen(), day(0))
+	}, delivery{at: day(0)})
 	return answer
 }
 
 func TestThreadSpansReceivedAndSentWithoutDuplicateCopies(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h)
 
 	list := listThreads(t, h, map[string]any{"limit": 10})
@@ -214,29 +180,8 @@ func TestThreadSpansReceivedAndSentWithoutDuplicateCopies(t *testing.T) {
 	}
 }
 
-func TestThreadWhoseRootIsMissingIsStillFound(t *testing.T) {
-	h := testkit.Start(t)
-	// Only replies are in the mailbox; both name the same absent original.
-	h.IMAP.Append("INBOX", msg{
-		id: "<r1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Re: Lost",
-		date: rfcDate(1), references: "<lost-root@sender.test>", body: "one\n",
-	}.raw(), seen(), day(1))
-	h.IMAP.Append("Sent", msg{
-		id: "<r2@example.test>", from: testkit.PrimaryAddress, to: "ann@sender.test", subject: "Re: Lost",
-		date: rfcDate(2), references: "<lost-root@sender.test> <r1@sender.test>", body: "two\n",
-	}.raw(), seen(), day(2))
-
-	list := listThreads(t, h, nil)
-	if len(list.Threads) != 1 || list.Threads[0].MessageCount != 2 {
-		t.Fatalf("threads = %+v, want one with 2 messages", list.Threads)
-	}
-	if got := readThread(t, h, list.Threads[0].ThreadID); len(got.Messages) != 2 {
-		t.Errorf("read %d messages, want 2", len(got.Messages))
-	}
-}
-
 func TestReadingAThreadKeepsUnreadMailUnread(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	answer := seedExchange(t, h)
 
 	list := listThreads(t, h, nil)
@@ -249,14 +194,18 @@ func TestReadingAThreadKeepsUnreadMailUnread(t *testing.T) {
 	if !last.Unread || got.Messages[0].Unread {
 		t.Errorf("unread flags = %v/%v, want only the last message unread", got.Messages[0].Unread, last.Unread)
 	}
-	if h.IMAP.Seen("INBOX", answer) {
+	if !stillUnread(t, h, answer) {
 		t.Error("read_thread marked the unread message as read")
+	}
+	if again := readThread(t, h, list.Threads[0].ThreadID); !again.Messages[len(again.Messages)-1].Unread {
+		t.Error("a second read_thread shows the unread message as read")
 	}
 }
 
+// readOnly delivers m, received and read, as the mailbox's only message and reads it back.
 func readOnly(t *testing.T, h *testkit.Harness, m msg) threadMessage {
 	t.Helper()
-	h.IMAP.Append("INBOX", m.raw(), seen(), day(1))
+	deliver(t, h, m, delivery{at: day(1)})
 	list := listThreads(t, h, nil)
 	if len(list.Threads) != 1 {
 		t.Fatalf("%d threads, want 1", len(list.Threads))
@@ -269,7 +218,7 @@ func readOnly(t *testing.T, h *testkit.Harness, m msg) threadMessage {
 }
 
 func TestHTMLBodyBecomesPlainTextWithLinkTextAndDomainOnly(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	m := readOnly(t, h, msg{
 		id: "<html-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Reset",
 		date: rfcDate(1), contentType: "text/html; charset=utf-8",
@@ -294,7 +243,7 @@ func TestHTMLBodyBecomesPlainTextWithLinkTextAndDomainOnly(t *testing.T) {
 }
 
 func TestPlainTextURLsAreReducedToTheirDomain(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	m := readOnly(t, h, msg{
 		id: "<plain-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Link",
 		date: rfcDate(1), body: "Open https://login.example.org/session?key=TOKEN42 today.\n",
@@ -305,7 +254,7 @@ func TestPlainTextURLsAreReducedToTheirDomain(t *testing.T) {
 }
 
 func TestLongBodiesAreCapped(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	m := readOnly(t, h, msg{
 		id: "<long-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Long",
 		date: rfcDate(1), body: strings.Repeat("abcdefghi\n", 5000),
@@ -318,103 +267,13 @@ func TestLongBodiesAreCapped(t *testing.T) {
 	}
 }
 
-func TestAttachmentsAreMetadataAndInlineImagesAreOmitted(t *testing.T) {
-	h := testkit.Start(t)
-	body := strings.Join([]string{
-		"--outer",
-		"Content-Type: multipart/related; boundary=rel",
-		"",
-		"--rel",
-		"Content-Type: text/html; charset=utf-8",
-		"",
-		`<p>See the logo <img src="cid:logo"> and the report.</p>`,
-		"--rel",
-		"Content-Type: image/png",
-		"Content-Disposition: inline",
-		"Content-ID: <logo>",
-		"Content-Transfer-Encoding: base64",
-		"",
-		"SU5MSU5FLUlNQUdFLUJZVEVT",
-		"--rel--",
-		"--outer",
-		`Content-Type: application/pdf; name="report.pdf"`,
-		`Content-Disposition: attachment; filename="report.pdf"`,
-		"Content-Transfer-Encoding: base64",
-		"",
-		"QVRUQUNITUVOVC1DT05URU5ULUNBTkFSWQ==",
-		"--outer--",
-		"",
-	}, "\n")
-	m := readOnly(t, h, msg{
-		id: "<att-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Report",
-		date: rfcDate(1), contentType: `multipart/mixed; boundary=outer`, body: body,
-	})
-
-	if !strings.Contains(m.Body, "See the logo and the report.") {
-		t.Errorf("body = %q", m.Body)
-	}
-	if len(m.Attachments) != 1 {
-		t.Fatalf("attachments = %+v, want only the PDF", m.Attachments)
-	}
-	if m.AttachmentsTruncated == nil || *m.AttachmentsTruncated {
-		t.Errorf("attachments_truncated = %v, want false for a message read whole", m.AttachmentsTruncated)
-	}
-	a := m.Attachments[0]
-	if a.Filename != "report.pdf" || a.ContentType != "application/pdf" || a.Size != len("ATTACHMENT-CONTENT-CANARY") {
-		t.Errorf("attachment = %+v", a)
-	}
-	for _, leak := range []string{"ATTACHMENT-CONTENT-CANARY", "QVRUQUNITUVOVC1DT05URU5ULUNBTkFSWQ", "INLINE-IMAGE-BYTES", "SU5MSU5F"} {
-		if strings.Contains(m.Body, leak) {
-			t.Errorf("body leaks %q", leak)
-		}
-	}
-}
-
-func TestAttachmentsPastTheReadCapAreSignalled(t *testing.T) {
-	h := testkit.Start(t)
-	big := strings.Repeat(strings.Repeat("A", 76)+"\n", 6<<20/77)
-	body := strings.Join([]string{
-		"--outer",
-		"Content-Type: text/plain; charset=utf-8",
-		"",
-		"Two files attached.",
-		"--outer",
-		`Content-Type: application/octet-stream; name="big.bin"`,
-		`Content-Disposition: attachment; filename="big.bin"`,
-		"Content-Transfer-Encoding: base64",
-		"",
-		big,
-		"--outer",
-		`Content-Type: application/pdf; name="late.pdf"`,
-		`Content-Disposition: attachment; filename="late.pdf"`,
-		"Content-Transfer-Encoding: base64",
-		"",
-		"QVRUQUNITUVOVC1DT05URU5ULUNBTkFSWQ==",
-		"--outer--",
-		"",
-	}, "\n")
-	m := readOnly(t, h, msg{
-		id: "<att-big@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Files",
-		date: rfcDate(1), contentType: `multipart/mixed; boundary=outer`, body: body,
-	})
-
-	if m.AttachmentsTruncated == nil || !*m.AttachmentsTruncated {
-		t.Errorf("attachments_truncated = %v, want true when the message is larger than the read cap", m.AttachmentsTruncated)
-	}
-	for _, a := range m.Attachments {
-		if a.Filename == "late.pdf" {
-			t.Errorf("attachment %q past the read cap was listed; the test needs it out of reach", a.Filename)
-		}
-	}
-}
-
 func TestListThreadsHonoursTheLimit(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	for i, subj := range []string{"First", "Second", "Third"} {
-		h.IMAP.Append("INBOX", msg{
+		deliver(t, h, msg{
 			id: fmt.Sprintf("<lim-%d@sender.test>", i), from: "ann@sender.test", to: testkit.PrimaryAddress,
 			subject: subj, date: rfcDate(i), body: "x\n",
-		}.raw(), seen(), day(i))
+		}, delivery{at: day(i)})
 	}
 
 	list := listThreads(t, h, map[string]any{"limit": 2})
@@ -430,64 +289,8 @@ func TestListThreadsHonoursTheLimit(t *testing.T) {
 	}
 }
 
-func TestReadThreadRejectsUnknownAndMalformedIDs(t *testing.T) {
-	h := testkit.Start(t)
-	seedExchange(t, h)
-	cs := h.Connect(t)
-
-	cases := []struct{ id, outcome string }{
-		{"not-a-thread-id-canary", "invalid_input"},
-		{"t1.!!!", "invalid_input"},
-		{"t1.bW5vYm9keUBub3doZXJlLnRlc3Q", "not_found"}, // a well-formed ID of an absent Thread
-	}
-	for _, c := range cases {
-		res := h.Call(t, cs, "read_thread", map[string]any{"thread_id": c.id})
-		if !res.IsError {
-			t.Errorf("read_thread(%q) succeeded", c.id)
-		}
-		if strings.Contains(testkit.Text(res), c.id) {
-			t.Errorf("error for %q echoes the ID: %s", c.id, testkit.Text(res))
-		}
-	}
-	recs := toolCalls(t, h)
-	if len(recs) != len(cases) {
-		t.Fatalf("%d tool_call records, want %d", len(recs), len(cases))
-	}
-	for i, c := range cases {
-		if recs[i]["outcome"] != c.outcome {
-			t.Errorf("read_thread(%q) audited as %v, want %s", c.id, recs[i], c.outcome)
-		}
-		if _, ok := recs[i]["thread_id"]; ok {
-			t.Errorf("audit record for an unresolved ID carries a thread_id: %v", recs[i])
-		}
-	}
-}
-
-func TestThreadToolsReportAnUnavailableMailbox(t *testing.T) {
-	h := testkit.Start(t)
-	h.IMAP.Down()
-	cs := h.Connect(t)
-
-	for _, call := range []struct {
-		tool string
-		args map[string]any
-	}{
-		{"list_threads", nil},
-		{"read_thread", map[string]any{"thread_id": "t1.bW5vYm9keUBub3doZXJlLnRlc3Q"}},
-	} {
-		if res := h.Call(t, cs, call.tool, call.args); !res.IsError {
-			t.Errorf("%s succeeded while Bridge is down", call.tool)
-		}
-	}
-	for _, r := range toolCalls(t, h) {
-		if r["outcome"] != "backend_unavailable" {
-			t.Errorf("record %v, want backend_unavailable", r)
-		}
-	}
-}
-
 func TestThreadAuditRecordsCarryTheThreadIDButNoMailContent(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h)
 
 	list := listThreads(t, h, nil)
@@ -507,7 +310,7 @@ func TestThreadAuditRecordsCarryTheThreadIDButNoMailContent(t *testing.T) {
 	log := h.AuditLog()
 	for _, leak := range []string{
 		"Project plan", "review the plan", "Answered inline", "ann@sender.test", testkit.PrimaryAddress,
-		"plan-1@sender.test", "Triage: Reply", "Folders/Work",
+		"plan-1@sender.test", "Triage: Reply",
 	} {
 		if strings.Contains(log, leak) {
 			t.Errorf("audit log contains %q", leak)

@@ -3,24 +3,22 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"net/mail"
 	"strings"
 	"time"
 
-	"github.com/emersion/go-message/mail"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/sanitize"
-	"github.com/italolelis/proton-mail-mcp/internal/threads"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
 // Thread listing bounds.
 const (
 	defaultThreadLimit = 20
 	maxThreadLimit     = 100
-	// maxRawMessage bounds the bytes read of one message for read_thread.
-	maxRawMessage = 4 << 20
 )
 
 // threadUntrustedNote is returned with every read so an agent knows message content has no
@@ -43,7 +41,7 @@ type threadSummaryOut struct {
 	ThreadID     string    `json:"thread_id" jsonschema:"opaque ID to pass to read_thread"`
 	Subject      string    `json:"subject" jsonschema:"subject of the Thread's first message (untrusted)"`
 	Participants []string  `json:"participants" jsonschema:"sender addresses in the Thread (untrusted)"`
-	MessageCount int       `json:"message_count" jsonschema:"messages seen in the Thread while listing"`
+	MessageCount int       `json:"message_count" jsonschema:"messages in the Thread, drafts, Trash and Spam left out"`
 	Unread       bool      `json:"unread" jsonschema:"whether any message is unread"`
 	LastDate     time.Time `json:"last_date" jsonschema:"date of the newest message"`
 }
@@ -77,8 +75,9 @@ type threadMessageOut struct {
 	Body          string                `json:"body" jsonschema:"plain-text body; a link shows as its text and [link: domain]"`
 	BodyTruncated bool                  `json:"body_truncated"`
 	Attachments   []threadAttachmentOut `json:"attachments" jsonschema:"attachment metadata; content is never returned"`
-	// AttachmentsTruncated is set when the message was too large to read whole.
-	AttachmentsTruncated bool `json:"attachments_truncated" jsonschema:"true: the message was larger than the server reads, so attachments past that point are not listed and the last size may be short"`
+	// AttachmentsTruncated is set when attachments are missing from Attachments. Proton lists
+	// every attachment, so it stays false; the field keeps read_thread's output unchanged.
+	AttachmentsTruncated bool `json:"attachments_truncated" jsonschema:"true: some attachments are not listed; false when attachments is complete"`
 }
 
 type readThreadOut struct {
@@ -89,7 +88,7 @@ type readThreadOut struct {
 }
 
 func registerThreads(ts *toolset) {
-	svc := ts.threads
+	index, account := ts.deps.Index, ts.deps.Account
 
 	addTool(ts, &mcp.Tool{
 		Name: "list_threads",
@@ -113,20 +112,13 @@ func registerThreads(ts *toolset) {
 		if err != nil {
 			return nil, listThreadsOut{}, toolError(ctx, audit.InvalidInput, err.Error())
 		}
-		list, err := svc.Search(ctx, filter, limit)
+		out := listThreadsOut{Threads: []threadSummaryOut{}, Note: threadUntrustedNote}
+		list, err := index.List(ctx, filter, limit)
 		if err != nil {
 			return nil, listThreadsOut{}, mailboxError(ctx, err)
 		}
-		out := listThreadsOut{Threads: []threadSummaryOut{}, Note: threadUntrustedNote}
 		for _, t := range list {
-			out.Threads = append(out.Threads, threadSummaryOut{
-				ThreadID:     t.ID,
-				Subject:      untrustedLine(t.Subject()),
-				Participants: threadParticipants(t),
-				MessageCount: len(t.Messages),
-				Unread:       t.Unread(),
-				LastDate:     t.Last().Date.UTC(),
-			})
+			out.Threads = append(out.Threads, threadSummary(t))
 		}
 		return nil, out, nil
 	})
@@ -135,88 +127,104 @@ func registerThreads(ts *toolset) {
 		Name: "read_thread",
 		Description: "Read every message of a Thread, oldest first, as plain text. HTML is converted, links keep " +
 			"their text and show only their domain, inline images are omitted, each body is capped at about 20,000 " +
-			"characters and attachments are listed as metadata; attachments_truncated marks a message too large to list " +
-			"them all. Unread messages stay unread.",
+			"characters and attachments are listed as metadata (name, type and size), never their content. " +
+			"Unread messages stay unread.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
-		t, err := svc.Find(ctx, in.ThreadID)
-		if err != nil {
-			return nil, readThreadOut{}, mailboxError(ctx, err)
-		}
-		audit.SetThreadID(ctx, t.ID)
-
-		out := readThreadOut{ThreadID: t.ID, Subject: untrustedLine(t.Subject()), Note: threadUntrustedNote}
-		for _, m := range t.Messages {
-			body, err := renderBody(ctx, ts.deps.Mailbox, m)
-			if err != nil {
-				return nil, readThreadOut{}, mailboxError(ctx, err)
-			}
-			out.Messages = append(out.Messages, toMessageOut(m, body))
-		}
-		return nil, out, nil
+		return readThread(ctx, index, account, in.ThreadID)
 	})
 }
 
-// renderBody renders the first copy of m that is still in the mailbox.
-func renderBody(ctx context.Context, r mailbox.MessageReader, m threads.Message) (sanitize.Rendered, error) {
-	for _, loc := range m.Locations {
-		raw, err := r.FetchRaw(ctx, loc, maxRawMessage)
-		if errors.Is(err, mailbox.ErrMessageGone) {
-			continue
-		}
-		if err != nil {
-			return sanitize.Rendered{}, err
-		}
-		return sanitize.Render(raw, len(raw) >= maxRawMessage), nil
+// readThread is read_thread: the index finds the Thread, and each body is fetched from the
+// account and decrypted only now, its unread state left as it is. Any ID the index does not
+// know, an ID of the header-based design included, is "thread not found".
+func readThread(ctx context.Context, x *threadindex.Index, account proton.Account, id string) (*mcp.CallToolResult, readThreadOut, error) {
+	t, err := x.Find(ctx, id)
+	if err != nil {
+		return nil, readThreadOut{}, mailboxError(ctx, err)
 	}
-	return sanitize.Rendered{Text: "[message no longer in the mailbox]"}, nil
+	audit.SetThreadID(ctx, t.ID)
+
+	out := readThreadOut{ThreadID: t.ID, Subject: untrustedLine(t.Subject()), Note: threadUntrustedNote}
+	for _, m := range t.Messages {
+		body := sanitize.Rendered{Text: "[message no longer in the mailbox]"}
+		full, err := account.FetchMessage(ctx, m.ID)
+		switch {
+		case errors.Is(err, proton.ErrNotFound):
+		case err != nil:
+			return nil, readThreadOut{}, mailboxError(ctx, err)
+		default:
+			body = sanitize.RenderText(full.MIMEType, full.Body)
+		}
+		o := messageOut(m, body)
+		o.Attachments = attachmentsOut(full.Attachments)
+		out.Messages = append(out.Messages, o)
+	}
+	return nil, out, nil
 }
 
-func toMessageOut(m threads.Message, body sanitize.Rendered) threadMessageOut {
+// messageOut describes one message of a Thread. Its metadata comes from the index,
+// so its unread state is the one listing showed.
+func messageOut(m threadindex.Message, body sanitize.Rendered) threadMessageOut {
 	o := threadMessageOut{
-		MessageID:            untrustedLine(m.MessageID),
-		Direction:            "received",
-		ReplyTo:              addressList(m.ReplyTo),
-		To:                   addressList(m.To),
-		Cc:                   addressList(m.Cc),
-		Subject:              untrustedLine(m.Subject),
-		Date:                 m.Date.UTC(),
-		Unread:               m.Unread,
-		Body:                 body.Text,
-		BodyTruncated:        body.Truncated,
-		AttachmentsTruncated: body.AttachmentsTruncated,
-		Attachments:          []threadAttachmentOut{},
+		MessageID:     untrustedLine(m.ExternalID),
+		Direction:     "received",
+		From:          untrustedLine(m.From.Address),
+		FromName:      untrustedLine(m.From.Name),
+		ReplyTo:       addressList(m.ReplyTo),
+		To:            addressList(m.To),
+		Cc:            addressList(m.CC),
+		Subject:       untrustedLine(m.Subject),
+		Date:          m.Time.UTC(),
+		Unread:        m.Unread,
+		Body:          body.Text,
+		BodyTruncated: body.Truncated,
+		Attachments:   []threadAttachmentOut{},
 	}
-	if m.Sent {
+	if m.FromOwner {
 		o.Direction = "sent"
-	}
-	if m.From != nil {
-		o.From = untrustedLine(m.From.Address)
-		o.FromName = untrustedLine(m.From.Name)
-	}
-	for _, a := range body.Attachments {
-		o.Attachments = append(o.Attachments, threadAttachmentOut(a))
 	}
 	return o
 }
 
-func threadParticipants(t threads.Thread) []string {
-	out := []string{}
-	seen := map[string]bool{}
-	for _, m := range t.Messages {
-		if m.From == nil {
+// attachmentsOut lists a message's attachments as metadata. Inline images are part of the body
+// and omitted, as the body omits them. Proton lists every attachment with its exact size, so
+// the list is never truncated.
+func attachmentsOut(as []proton.Attachment) []threadAttachmentOut {
+	out := []threadAttachmentOut{}
+	for _, a := range as {
+		if a.Inline && strings.HasPrefix(strings.ToLower(a.MIMEType), "image/") {
 			continue
 		}
-		a := strings.ToLower(untrustedLine(m.From.Address))
-		if a != "" && !seen[a] {
-			seen[a] = true
-			out = append(out, a)
-		}
+		out = append(out, threadAttachmentOut{
+			Filename: untrustedLine(a.Name), ContentType: untrustedLine(a.MIMEType), Size: a.Size,
+		})
 	}
 	return out
 }
 
-func addressList(list []*mail.Address) []string {
+// threadSummary describes a Thread for list_threads.
+func threadSummary(t threadindex.Thread) threadSummaryOut {
+	participants := []string{}
+	seen := map[string]bool{}
+	for _, m := range t.Messages {
+		a := strings.ToLower(untrustedLine(m.From.Address))
+		if a != "" && !seen[a] {
+			seen[a] = true
+			participants = append(participants, a)
+		}
+	}
+	return threadSummaryOut{
+		ThreadID:     t.ID,
+		Subject:      untrustedLine(t.Subject()),
+		Participants: participants,
+		MessageCount: len(t.Messages),
+		Unread:       t.Unread(),
+		LastDate:     t.Last().Time.UTC(),
+	}
+}
+
+func addressList(list []mail.Address) []string {
 	out := []string{}
 	for _, a := range list {
 		out = append(out, untrustedLine(a.Address))
@@ -226,13 +234,7 @@ func addressList(list []*mail.Address) []string {
 
 // untrustedLine strips control characters from an untrusted header value and bounds its length.
 func untrustedLine(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r < ' ' || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
+	s = sanitize.OneLine(s)
 	if r := []rune(s); len(r) > 998 {
 		s = string(r[:998])
 	}

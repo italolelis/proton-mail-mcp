@@ -5,12 +5,12 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
+	"github.com/italolelis/proton-mail-mcp/internal/labels"
 )
 
-// triageLabelNames is mailbox.TriageLabels as prose: "A, B, C or D".
+// triageLabelNames is labels.Triage as prose: "A, B, C or D".
 func triageLabelNames() string {
-	l := mailbox.TriageLabels
+	l := labels.Triage
 	return strings.Join(l[:len(l)-1], ", ") + " or " + l[len(l)-1]
 }
 

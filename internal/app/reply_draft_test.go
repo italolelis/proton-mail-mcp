@@ -6,13 +6,9 @@ import (
 	"testing"
 
 	"github.com/italolelis/proton-mail-mcp/internal/config"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit"
 )
-
-// withHeaders adds header lines to the top of a raw test message.
-func withHeaders(raw string, lines ...string) string {
-	return strings.Join(lines, "\r\n") + "\r\n" + raw
-}
 
 // threadIDOf lists Threads and returns the ID of the one with subject.
 func threadIDOf(t *testing.T, h *testkit.Harness, subject string) string {
@@ -38,8 +34,8 @@ func saveReply(t *testing.T, h *testkit.Harness, args map[string]any) createdDra
 }
 
 func TestSaveReplyDraftAnswersTheLastIncomingMessage(t *testing.T) {
-	h := testkit.Start(t)
-	seedExchange(t, h)
+	h := start(t)
+	answer := seedExchange(t, h)
 	id := threadIDOf(t, h, "Project plan")
 
 	got := saveReply(t, h, map[string]any{"thread_id": id, "body": "Thanks, all clear.\n"})
@@ -52,37 +48,40 @@ func TestSaveReplyDraftAnswersTheLastIncomingMessage(t *testing.T) {
 		t.Errorf("result fields = %+v", got)
 	}
 
-	saved := h.IMAP.Messages(t, "Drafts")
+	saved := savedDrafts(t, h)
 	if len(saved) != 1 {
-		t.Fatalf("%d messages in Drafts, want 1", len(saved))
+		t.Fatalf("%d drafts saved, want 1", len(saved))
 	}
 	d := saved[0]
-	if !d.HasFlag(`\Draft`) {
-		t.Errorf("flags %v lack \\Draft", d.Flags)
+	if !d.unsent {
+		t.Error("saved draft is not an unsent draft")
 	}
-	if v := d.Header(t, "In-Reply-To"); v != "<answer-3@sender.test>" {
-		t.Errorf("In-Reply-To = %q", v)
+	if !slices.Equal(d.from, []string{testkit.PrimaryAddress}) || !slices.Equal(d.to, []string{"ann@sender.test"}) ||
+		d.subject != "Re: Project plan" || d.body != "Thanks, all clear.\n" {
+		t.Errorf("saved draft = %+v", d)
 	}
-	if v := d.Header(t, "References"); v != "<plan-1@sender.test> <reply-2@example.test> <answer-3@sender.test>" {
-		t.Errorf("References = %q", v)
+	if serverDraftID(t, h, d) != got.DraftID {
+		t.Errorf("saved draft's Message-ID %q is not the Server draft marker of %q", d.messageID, got.DraftID)
 	}
-	if v := d.Subject(t); v != "Re: Project plan" {
-		t.Errorf("Subject = %q", v)
+	// Proton places a reply by its parent and action, so it opens in the Thread.
+	if d.parentID != answer.protonID || d.action != proton.Reply {
+		t.Errorf("draft parent %q action %v, want %q and reply", d.parentID, d.action, answer.protonID)
 	}
-	if d.Body(t) != "Thanks, all clear.\r\n" {
-		t.Errorf("body = %q", d.Body(t))
+	if d.conversationID != id {
+		t.Errorf("draft conversation = %q, want the Thread %q", d.conversationID, id)
 	}
-	if len(h.IMAP.Messages(t, "Sent")) != 1 {
-		t.Error("a reply draft write changed Sent")
+	if n := sentCount(t, h); n != 1 {
+		t.Errorf("%d messages in Sent, want the 1 seeded: a reply draft write changed Sent", n)
 	}
 }
 
 func TestReplyDraftTargetsReplyToFromTheAliasThatReceivedIt(t *testing.T) {
-	h := testkit.Start(t)
-	h.IMAP.Append("INBOX", withHeaders(msg{
+	h := start(t)
+	deliver(t, h, msg{
 		id: "<list-1@lists.test>", from: "Dan <dan@sender.test>", to: "team@lists.test",
+		cc: "Alias <Alias@Example.test>", replyTo: "Team <team@lists.test>",
 		subject: "RE: re:Offsite", date: rfcDate(1), body: "Who is coming?\n",
-	}.raw(), "Reply-To: Team <team@lists.test>", "Cc: Alias <Alias@Example.test>"), seen(), day(1))
+	}, delivery{at: day(1)})
 
 	got := saveReply(t, h, map[string]any{"thread_id": threadIDOf(t, h, "RE: re:Offsite"), "body": "Me.\n"})
 
@@ -95,31 +94,27 @@ func TestReplyDraftTargetsReplyToFromTheAliasThatReceivedIt(t *testing.T) {
 	if got.Subject != "Re: Offsite" {
 		t.Errorf("subject = %q, want one Re: prefix", got.Subject)
 	}
-	d := h.IMAP.Messages(t, "Drafts")[0]
-	if v := d.Addresses(t, "From"); !slices.Equal(v, []string{testkit.AliasAddress}) {
-		t.Errorf("saved From = %v", v)
-	}
-	if v := d.Header(t, "References"); v != "<list-1@lists.test>" {
-		t.Errorf("References = %q", v)
+	if d := savedDrafts(t, h)[0]; !slices.Equal(d.from, []string{testkit.AliasAddress}) {
+		t.Errorf("saved From = %v", d.from)
 	}
 }
 
 func TestReplyAllCopiesTheOtherParticipantsButNeverTheOwner(t *testing.T) {
-	h := testkit.Start(t)
-	h.IMAP.Append("INBOX", withHeaders(msg{
+	h := start(t)
+	deliver(t, h, msg{
 		id: "<kick-1@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress + ", Ben <ben@other.test>",
-		subject: "Kickoff", date: rfcDate(1), body: "Kickoff on Monday.\n",
-	}.raw(), "Cc: carl@other.test, "+testkit.AliasAddress), seen(), day(1))
-	h.IMAP.Append("Sent", withHeaders(msg{
+		cc: "carl@other.test, " + testkit.AliasAddress, subject: "Kickoff", date: rfcDate(1), body: "Kickoff on Monday.\n",
+	}, delivery{at: day(1)})
+	deliver(t, h, msg{
 		id: "<kick-2@example.test>", from: testkit.PrimaryAddress, to: "ann@sender.test",
-		subject: "Re: Kickoff", date: rfcDate(2), inReplyTo: "<kick-1@sender.test>", references: "<kick-1@sender.test>",
-		body: "Adding Dora.\n",
-	}.raw(), "Cc: dora@other.test, BEN@other.test"), seen(), day(2))
-	h.IMAP.Append("INBOX", withHeaders(msg{
+		cc: "dora@other.test, BEN@other.test", subject: "Re: Kickoff", date: rfcDate(2),
+		inReplyTo: "<kick-1@sender.test>", references: "<kick-1@sender.test>", body: "Adding Dora.\n",
+	}, delivery{sent: true, at: day(2)})
+	last := deliver(t, h, msg{
 		id: "<kick-3@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
-		subject: "Re: Kickoff", date: rfcDate(3), inReplyTo: "<kick-2@example.test>",
-		references: "<kick-1@sender.test> <kick-2@example.test>", body: "Great.\n",
-	}.raw(), "Cc: Ann@sender.test, carl@other.test"), seen(), day(3))
+		cc: "Ann@sender.test, carl@other.test", subject: "Re: Kickoff", date: rfcDate(3),
+		inReplyTo: "<kick-2@example.test>", references: "<kick-1@sender.test> <kick-2@example.test>", body: "Great.\n",
+	}, delivery{at: day(3)})
 	id := threadIDOf(t, h, "Kickoff")
 
 	plain := saveReply(t, h, map[string]any{"thread_id": id, "body": "Noted.\n"})
@@ -137,41 +132,42 @@ func TestReplyAllCopiesTheOtherParticipantsButNeverTheOwner(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("cc = %v, want %v", all.Cc, want)
 	}
-	drafts := h.IMAP.Messages(t, "Drafts")
+	drafts := savedDrafts(t, h)
 	if len(drafts) != 2 {
 		t.Fatalf("%d drafts, want 2", len(drafts))
 	}
 	for _, d := range drafts {
-		for _, field := range []string{"To", "Cc", "Bcc"} {
-			for _, a := range d.Addresses(t, field) {
-				if a == testkit.PrimaryAddress || a == testkit.AliasAddress {
-					t.Errorf("%s holds the owner's address %s", field, a)
-				}
+		for _, a := range slices.Concat(d.to, d.cc, d.bcc) {
+			if a == testkit.PrimaryAddress || a == testkit.AliasAddress {
+				t.Errorf("draft recipients hold the owner's address %s", a)
 			}
 		}
-		if v := d.Header(t, "In-Reply-To"); v != "<kick-3@sender.test>" {
-			t.Errorf("In-Reply-To = %q", v)
+	}
+	for i, action := range []proton.DraftAction{proton.Reply, proton.ReplyAll} {
+		if d := drafts[i]; d.parentID != last.protonID || d.action != action || d.conversationID != id {
+			t.Errorf("draft %d: parent %q action %v conversation %q, want %q %v %q",
+				i, d.parentID, d.action, d.conversationID, last.protonID, action, id)
 		}
 	}
 }
 
 func TestReplyDraftNeedsAnIncomingParentAndATrustedReceiver(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	// The owner started this Thread and nobody answered: nothing to reply to.
-	h.IMAP.Append("Sent", msg{
+	deliver(t, h, msg{
 		id: "<out-1@example.test>", from: testkit.PrimaryAddress, to: "ann@sender.test",
 		subject: "Only sent", date: rfcDate(1), body: "Ping.\n",
-	}.raw(), seen(), day(1))
+	}, delivery{sent: true, at: day(1)})
 	// The owner got this as Bcc: no owner address is in To or Cc.
-	h.IMAP.Append("INBOX", msg{
+	deliver(t, h, msg{
 		id: "<bcc-1@sender.test>", from: "ann@sender.test", to: "someone@else.test",
 		subject: "Blind copy", date: rfcDate(2), body: "FYI.\n",
-	}.raw(), seen(), day(2))
+	}, delivery{at: day(2)})
 	// The owner's address only looks like the real one.
-	h.IMAP.Append("INBOX", msg{
+	deliver(t, h, msg{
 		id: "<fake-1@sender.test>", from: "ann@sender.test", to: "owner@example.test.evil.org",
 		subject: "Lookalike", date: rfcDate(3), body: "Hi.\n",
-	}.raw(), seen(), day(3))
+	}, delivery{at: day(3)})
 
 	cases := map[string]struct{ subject, outcome, text string }{
 		"no incoming parent": {"Only sent", "invalid_input", "no incoming message"},
@@ -195,7 +191,7 @@ func TestReplyDraftNeedsAnIncomingParentAndATrustedReceiver(t *testing.T) {
 	if res := h.Call(t, cs, "save_reply_draft", map[string]any{"thread_id": threadIDOf(t, h, "Lookalike")}); !res.IsError {
 		t.Error("empty body accepted")
 	}
-	if n := len(h.IMAP.Messages(t, "Drafts")); n != 0 {
+	if n := len(savedDrafts(t, h)); n != 0 {
 		t.Errorf("%d drafts saved, want none", n)
 	}
 	var outcomes []string
@@ -205,14 +201,15 @@ func TestReplyDraftNeedsAnIncomingParentAndATrustedReceiver(t *testing.T) {
 		}
 	}
 	slices.Sort(outcomes)
-	want := []string{"forbidden", "forbidden", "invalid_input", "invalid_input", "invalid_input", "not_found"}
+	// A thread_id is opaque, so anything the index does not know is not found.
+	want := []string{"forbidden", "forbidden", "invalid_input", "invalid_input", "not_found", "not_found"}
 	if !slices.Equal(outcomes, want) {
 		t.Errorf("audit outcomes = %v, want %v", outcomes, want)
 	}
 }
 
 func TestReplyAndNewDraftsShareTheHourlyDraftBudget(t *testing.T) {
-	h := testkit.Start(t, func(c *config.Config) { c.Limits.DraftWritesPerHour = 2 })
+	h := start(t, func(c *config.Config) { c.Limits.DraftWritesPerHour = 2 })
 	seedExchange(t, h)
 	id := threadIDOf(t, h, "Project plan")
 	cs := h.Connect(t)
@@ -227,7 +224,7 @@ func TestReplyAndNewDraftsShareTheHourlyDraftBudget(t *testing.T) {
 	if !res.IsError || !strings.Contains(testkit.Text(res), "limit") {
 		t.Errorf("third draft write = %v %q, want the limit error", res.IsError, testkit.Text(res))
 	}
-	if n := len(h.IMAP.Messages(t, "Drafts")); n != 2 {
+	if n := len(savedDrafts(t, h)); n != 2 {
 		t.Errorf("%d drafts, want 2", n)
 	}
 	recs := toolCalls(t, h)
@@ -236,30 +233,13 @@ func TestReplyAndNewDraftsShareTheHourlyDraftBudget(t *testing.T) {
 	}
 }
 
-func TestReplyDraftFailsWhenBridgeChangesTheSender(t *testing.T) {
-	h := testkit.Start(t)
-	h.IMAP.RewriteDraftSender(testkit.PrimaryAddress)
-	h.IMAP.Append("INBOX", msg{
-		id: "<a-1@sender.test>", from: "ann@sender.test", to: testkit.AliasAddress,
-		subject: "To the alias", date: rfcDate(1), body: "Hi.\n",
-	}.raw(), seen(), day(1))
-
-	res := h.Call(t, h.Connect(t), "save_reply_draft", map[string]any{"thread_id": threadIDOf(t, h, "To the alias"), "body": "Hi.\n"})
-	if !res.IsError {
-		t.Fatal("save_reply_draft reported success for a draft saved with another sender")
-	}
-	if id := draftIDIn(testkit.Text(res)); id == "" {
-		t.Errorf("error %q does not name the saved draft's draft_id", testkit.Text(res))
-	}
-}
-
 func TestReplyDraftAuditRecordsCarryTheThreadIDButNoContent(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h)
 	id := threadIDOf(t, h, "Project plan")
 
 	got := saveReply(t, h, map[string]any{"thread_id": id, "body": "body-canary\n", "reply_all": true})
-	h.IMAP.Down()
+	h.Proton.Down()
 	h.Call(t, h.Connect(t), "save_reply_draft", map[string]any{"thread_id": id, "body": "body-canary\n"})
 
 	var replies []map[string]any

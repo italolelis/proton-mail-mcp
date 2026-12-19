@@ -34,23 +34,26 @@ type draftOut struct {
 // draftService builds the Server draft service. Every caller shares the draft write budget,
 // because the budget lives in the shared Limiter keyed by mailbox.
 func draftService(d Deps) *drafts.Service {
-	return drafts.NewService(
-		d.Mailbox,
-		drafts.NewCodec(d.Config.DraftSecret),
-		quota.NewBudget(d.Quota, quota.DraftWrites, d.Config.Bridge.Username, d.Config.Limits.DraftWritesPerHour),
-		drafts.Identities{Primary: d.Config.PrimaryAddress, Allowed: d.Config.AllowedAddresses},
-	)
+	budget := quota.NewBudget(d.Quota, quota.DraftWrites, d.Config.PrimaryAddress, d.Config.Limits.DraftWritesPerHour)
+	ids := drafts.Identities{Primary: d.Config.PrimaryAddress, Allowed: d.Config.AllowedAddresses}
+	return drafts.NewService(d.Account, d.Index, drafts.NewCodec(d.Config.DraftSecret), budget, ids)
 }
 
 func registerCreateDraft(ts *toolset) {
-	svc := draftService(ts.deps)
+	create, index := draftService(ts.deps).CreateNew, ts.deps.Index
 	addTool(ts, &mcp.Tool{
 		Name: "create_draft",
 		Description: "Save an unsent New draft (one that starts a new Thread) in Drafts for the owner to review. " +
 			"It is never sent. from defaults to the primary address and must be one of the owner's allowed addresses. " +
 			"Each call counts toward the hourly draft write limit.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createDraftIn) (*mcp.CallToolResult, draftOut, error) {
-		d, err := svc.CreateNew(ctx, drafts.NewDraft{
+		// A New draft needs nothing from the index, so it does not wait for the first build.
+		if index.Built() {
+			if err := index.CatchUp(ctx); err != nil {
+				return nil, draftOut{}, mailboxError(ctx, err)
+			}
+		}
+		d, err := create(ctx, drafts.NewDraft{
 			From: in.From, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, Body: in.Body,
 		})
 		if err != nil {
@@ -89,17 +92,8 @@ func draftError(ctx context.Context, err error) error {
 		return toolError(ctx, audit.Forbidden, "draft_id is not a draft this server created")
 	case errors.Is(err, drafts.ErrNotFound):
 		return toolError(ctx, audit.NotFound, drafts.ErrNotFound.Error())
-	case errors.Is(err, drafts.ErrConflict):
-		return toolError(ctx, audit.Conflict, drafts.ErrConflict.Error()+
-			"; ask the owner to keep one version in Drafts and move the others to Trash, then retry")
 	case errors.Is(err, drafts.ErrAmbiguous):
 		return toolError(ctx, audit.BackendError, drafts.ErrAmbiguous.Error())
-	case errors.Is(err, drafts.ErrReplacementRejected):
-		return toolError(ctx, audit.BackendError, drafts.ErrReplacementRejected.Error()+"; retrying is safe")
-	case errors.Is(err, drafts.ErrReplacementStuck):
-		return toolError(ctx, audit.BackendError, drafts.ErrReplacementStuck.Error()+"; check Drafts before retrying")
-	case errors.Is(err, drafts.ErrCleanup):
-		return toolError(ctx, audit.BackendError, drafts.ErrCleanup.Error()+"; repeat update_draft with the same draft_id to finish")
 	case errors.Is(err, drafts.ErrNotVerified):
 		return toolError(ctx, audit.BackendError, drafts.ErrNotVerified.Error()+"; check Drafts before retrying")
 	default:

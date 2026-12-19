@@ -1,18 +1,12 @@
 package drafts
 
 import (
-	"bytes"
-	"context"
 	"errors"
-	"io"
-	netmail "net/mail"
+	"net/mail"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/emersion/go-message/mail"
 )
 
 // Input bounds for a New draft.
@@ -43,48 +37,33 @@ type NewDraft struct {
 	Body    string
 }
 
-// CreateNew validates req, takes one unit of the draft write budget, appends the New draft to
-// Drafts and returns it as read back from Drafts. Bridge may rewrite the sender; a read-back
-// that does not match the request returns an *UnverifiedError naming the saved draft.
-func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
-	from, err := s.sender(req.From)
-	if err != nil {
-		return Draft{}, err
-	}
-	env, err := newEnvelope(from, req.To, req.Cc, req.Bcc, req.Subject)
-	if err != nil {
-		return Draft{}, err
-	}
-	return s.create(ctx, New, env, req.Body)
-}
-
 // sender resolves the requested sender against the trusted identities.
-func (s *Service) sender(requested string) (*mail.Address, error) {
+func (ids Identities) sender(requested string) (*mail.Address, error) {
 	if strings.TrimSpace(requested) == "" {
-		return &mail.Address{Address: s.identities.Primary}, nil
+		return &mail.Address{Address: ids.Primary}, nil
 	}
-	a, err := netmail.ParseAddress(requested)
+	a, err := mail.ParseAddress(requested)
 	if err != nil || a.Name != "" || hasControl(requested) {
 		return nil, invalid("from must be a bare email address")
 	}
 	addr := strings.ToLower(a.Address)
-	if !slices.Contains(s.identities.Allowed, addr) {
+	if !slices.Contains(ids.Allowed, addr) {
 		return nil, ErrSenderNotAllowed
 	}
 	return &mail.Address{Address: addr}, nil
 }
 
-func addressList(field string, raw []string, min int) ([]*mail.Address, error) {
+func addressList(field string, raw []string, min int) ([]mail.Address, error) {
 	if len(raw) < min {
 		return nil, invalid(field + " needs at least one address")
 	}
-	out := make([]*mail.Address, 0, len(raw))
+	out := make([]mail.Address, 0, len(raw))
 	for _, r := range raw {
-		a, err := netmail.ParseAddress(r)
+		a, err := mail.ParseAddress(r)
 		if err != nil || hasControl(r) {
 			return nil, invalid(field + " contains an invalid email address")
 		}
-		out = append(out, &mail.Address{Name: a.Name, Address: a.Address})
+		out = append(out, mail.Address{Name: a.Name, Address: a.Address})
 	}
 	return out, nil
 }
@@ -125,38 +104,4 @@ func domainOf(addr string) string {
 		return addr[at+1:]
 	}
 	return "mail-mcp.invalid"
-}
-
-// buildMIME encodes a single-part text/plain UTF-8 draft with CRLF line endings.
-func buildMIME(messageID string, hd envelope, body string) ([]byte, error) {
-	var h mail.Header
-	h.SetDate(time.Now())
-	h.SetAddressList("From", []*mail.Address{hd.from})
-	h.SetAddressList("To", hd.to)
-	if len(hd.cc) > 0 {
-		h.SetAddressList("Cc", hd.cc)
-	}
-	if len(hd.bcc) > 0 {
-		h.SetAddressList("Bcc", hd.bcc)
-	}
-	h.SetSubject(hd.subject)
-	h.SetMessageID(messageID)
-	if hd.inReplyTo != "" {
-		h.SetMsgIDList("In-Reply-To", []string{hd.inReplyTo})
-		h.SetMsgIDList("References", hd.references)
-	}
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	var buf bytes.Buffer
-	w, err := mail.CreateSingleInlineWriter(&buf, h)
-	if err != nil {
-		return nil, err
-	}
-	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n")
-	if _, err := io.WriteString(w, body); err != nil {
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }

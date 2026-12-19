@@ -1,0 +1,141 @@
+package drafts
+
+import (
+	"context"
+	"net/mail"
+	"strings"
+	"sync"
+
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
+	"github.com/italolelis/proton-mail-mcp/internal/quota"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
+)
+
+// Service creates and changes Server drafts in a Proton account (ADR-0002).
+//
+// A draft's ownership travels with it: its ExternalID (the Message-ID Proton gives it) is the
+// stamped marker, written bare because Proton refuses angle brackets. No record of draft IDs
+// is kept; the live spike (#15) showed the ExternalID survives as written.
+type Service struct {
+	account    proton.Account
+	drafts     DraftFinder
+	codec      Codec
+	budget     quota.Budget
+	identities Identities
+	// updateMu serialises Update, so each update re-checks and writes the draft as it stands.
+	updateMu sync.Mutex
+}
+
+// NewService returns a Service writing to account and finding its drafts in drafts.
+func NewService(account proton.Account, drafts DraftFinder, codec Codec, budget quota.Budget,
+	ids Identities,
+) *Service {
+	return &Service{account: account, drafts: drafts, codec: codec, budget: budget, identities: ids}
+}
+
+// CreateNew validates req, takes one unit of the draft write budget and creates the New draft,
+// with no parent, from req's sender. A draft Proton saved otherwise than asked returns an
+// *UnverifiedError naming it.
+func (s *Service) CreateNew(ctx context.Context, req NewDraft) (Draft, error) {
+	from, err := s.identities.sender(req.From)
+	if err != nil {
+		return Draft{}, err
+	}
+	env, err := newEnvelope(from, req.To, req.Cc, req.Bcc, req.Subject)
+	if err != nil {
+		return Draft{}, err
+	}
+	return s.create(ctx, New, env, req.Body, "", proton.NoAction)
+}
+
+// CreateReply creates a Reply draft answering the last incoming message of t. The Mail server,
+// not the agent, picks its sender, recipients and subject (see planReply). The draft names that message as its parent with the reply (or, with replyAll, the
+// reply-all) action, so Proton places it in the Thread t. It takes one unit of the draft
+// write budget.
+func (s *Service) CreateReply(ctx context.Context, t threadindex.Thread, body string, replyAll bool) (Draft, error) {
+	parent, env, err := s.identities.planReply(t, replyAll)
+	if err != nil {
+		return Draft{}, err
+	}
+	action := proton.Reply
+	if replyAll {
+		action = proton.ReplyAll
+	}
+	return s.create(ctx, Reply, env, body, parent.ID, action)
+}
+
+// create saves a new Server draft in the account: a fresh marker of kind, stamped with env
+// and body, as the draft's ExternalID.
+func (s *Service) create(ctx context.Context, kind Kind, env envelope, body, parentID string,
+	action proton.DraftAction,
+) (Draft, error) {
+	if err := checkBody(body); err != nil {
+		return Draft{}, err
+	}
+	addressID, err := s.addressID(ctx, env.from.Address)
+	if err != nil {
+		return Draft{}, err
+	}
+	return s.save(ctx, s.codec.Mint(kind), env, body, func(d proton.Draft) (proton.Message, error) {
+		d.AddressID, d.ParentID, d.Action = addressID, parentID, action
+		return s.account.CreateDraft(ctx, d)
+	})
+}
+
+// save is the one path that writes a Server draft to the account: it stamps marker with env
+// and body, takes one unit of the draft write budget, writes the draft with the stamped marker
+// as its ExternalID, and checks that Proton saved the unsent draft of marker from env's
+// sender. A draft Proton saved otherwise returns an *UnverifiedError naming it.
+func (s *Service) save(ctx context.Context, marker Marker, env envelope, body string,
+	write func(proton.Draft) (proton.Message, error),
+) (Draft, error) {
+	marker.Stamp = s.codec.stamp(marker.ID, env, body)
+	if !s.budget.Take() {
+		return Draft{}, ErrLimit
+	}
+	m, err := write(proton.Draft{
+		From:       *env.from,
+		To:         env.to,
+		CC:         env.cc,
+		BCC:        env.bcc,
+		Subject:    env.subject,
+		Body:       body,
+		ExternalID: marker.MessageID(domainOf(s.identities.Primary)),
+	})
+	if err != nil {
+		return Draft{}, err
+	}
+	got, err := s.codec.Verify(m.ExternalID)
+	if err != nil || got.ID != marker.ID || !m.Draft || !strings.EqualFold(m.From.Address, env.from.Address) {
+		return Draft{}, &UnverifiedError{ID: marker.ID}
+	}
+	return Draft{
+		Marker: got, From: strings.ToLower(m.From.Address),
+		To: bare(m.To), Cc: bare(m.CC), Bcc: bare(m.BCC),
+		Subject: m.Subject, Unsent: m.Draft,
+	}, nil
+}
+
+// addressID is the ID of the account address email. The allowed addresses were checked
+// against the account's at startup, so a miss means the account changed since.
+func (s *Service) addressID(ctx context.Context, email string) (string, error) {
+	addrs, err := s.account.Addresses(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range addrs {
+		if strings.EqualFold(a.Email, email) {
+			return a.ID, nil
+		}
+	}
+	return "", ErrSenderNotAllowed
+}
+
+// bare is as's addresses, lower-cased, without display names.
+func bare(as []mail.Address) []string {
+	out := []string{}
+	for _, a := range as {
+		out = append(out, strings.ToLower(a.Address))
+	}
+	return out
+}

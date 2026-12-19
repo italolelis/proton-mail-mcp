@@ -1,21 +1,13 @@
 package drafts
 
-import (
-	"context"
-	"errors"
-	"slices"
+import "net/mail"
 
-	"github.com/emersion/go-message/mail"
-)
-
-// envelope is everything a Server draft's header holds besides its Message-ID: its sender,
-// recipients, subject and, for a Reply draft, the reply headers.
+// envelope is everything a Server draft holds besides its marker and body: its sender,
+// recipients and subject.
 type envelope struct {
 	from        *mail.Address
-	to, cc, bcc []*mail.Address
+	to, cc, bcc []mail.Address
 	subject     string
-	inReplyTo   string
-	references  []string
 }
 
 // newEnvelope parses the recipient lists an agent sent and validates the result.
@@ -41,69 +33,3 @@ func (e envelope) validate() error {
 	}
 	return checkSubject(e.subject)
 }
-
-// write is the one path that saves a Server draft. It validates body, takes one unit of the
-// draft write budget, appends the draft carrying marker and verifies it: the one item carrying
-// marker that is not among before must be the unsent draft of marker's kind from env's sender.
-// When that item reads back otherwise, the error is an *unverified naming it.
-func (s *Service) write(ctx context.Context, marker Marker, env envelope, body string, before []Draft) (Draft, error) {
-	if err := checkBody(body); err != nil {
-		return Draft{}, err
-	}
-	marker.Stamp = s.codec.stamp(marker.ID, env, body)
-	raw, err := buildMIME(marker.MessageID(domainOf(s.identities.Primary)), env, body)
-	if err != nil {
-		return Draft{}, invalid("draft could not be encoded")
-	}
-	if !s.budget.Take() {
-		return Draft{}, ErrLimit
-	}
-	if err := s.store.AppendDraft(ctx, raw); err != nil {
-		return Draft{}, err
-	}
-	return s.appended(ctx, marker, before, env.from.Address)
-}
-
-// create writes a new Server draft carrying a fresh marker of kind. A draft that was appended
-// but did not verify returns an *UnverifiedError naming it.
-func (s *Service) create(ctx context.Context, kind Kind, env envelope, body string) (Draft, error) {
-	marker := s.codec.Mint(kind)
-	d, err := s.write(ctx, marker, env, body, nil)
-	if errors.Is(err, ErrNotVerified) {
-		return Draft{}, &UnverifiedError{ID: marker.ID}
-	}
-	return d, err
-}
-
-// appended finds the one item carrying marker that is not among before and checks it is the
-// unsent draft of marker's kind from sender.
-func (s *Service) appended(ctx context.Context, marker Marker, before []Draft, sender string) (Draft, error) {
-	after, err := s.items(ctx, marker.ID)
-	if err != nil {
-		return Draft{}, err
-	}
-	var fresh []Draft
-	for _, d := range after {
-		if len(before) > 0 && d.UIDValidity != before[0].UIDValidity {
-			// Drafts was renumbered between the reads, so UIDs cannot tell old from new.
-			return Draft{}, ErrNotVerified
-		}
-		if !slices.ContainsFunc(before, func(b Draft) bool { return b.UID == d.UID }) {
-			fresh = append(fresh, d)
-		}
-	}
-	if len(fresh) != 1 {
-		return Draft{}, ErrNotVerified
-	}
-	d := fresh[0]
-	if d.Kind != marker.Kind || !d.Unsent || d.From != sender {
-		return Draft{}, &unverified{uid: d.UID, uidValidity: d.UIDValidity}
-	}
-	return d, nil
-}
-
-// unverified is the one fresh item that read back as something other than the draft written.
-type unverified struct{ uid, uidValidity uint32 }
-
-func (u *unverified) Error() string { return ErrNotVerified.Error() }
-func (u *unverified) Unwrap() error { return ErrNotVerified }

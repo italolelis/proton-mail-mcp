@@ -3,12 +3,13 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/mail"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
+
+	"github.com/italolelis/proton-mail-mcp/internal/protonapi"
 )
 
 // MinTokenLength is the shortest bearer token Load accepts.
@@ -33,26 +34,7 @@ func Load(getenv func(string) string) (Config, error) {
 		fail("MAIL_MCP_TOKEN must be at least %d characters", MinTokenLength)
 	}
 
-	cfg.Bridge.Addr = or(getenv("MAIL_MCP_BRIDGE_ADDR"), "127.0.0.1:1143")
-	if err := loopback(cfg.Bridge.Addr); err != nil {
-		fail("MAIL_MCP_BRIDGE_ADDR: %w", err)
-	}
-	if cfg.Bridge.Username = strings.TrimSpace(getenv("MAIL_MCP_BRIDGE_USERNAME")); cfg.Bridge.Username == "" {
-		fail("MAIL_MCP_BRIDGE_USERNAME is required")
-	}
-	if cfg.Bridge.Password, err = secret(getenv, "MAIL_MCP_BRIDGE_PASSWORD"); err != nil {
-		errs = append(errs, err)
-	}
-	cfg.Bridge.CAFile = getenv("MAIL_MCP_BRIDGE_CA_FILE")
-	cfg.Bridge.InsecureSkipVerify = cfg.Bridge.CAFile == ""
-	cfg.Bridge.Timeout = 10 * time.Second
-	if v := getenv("MAIL_MCP_BRIDGE_TIMEOUT"); v != "" {
-		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
-			fail("MAIL_MCP_BRIDGE_TIMEOUT must be a positive duration such as 10s")
-		} else {
-			cfg.Bridge.Timeout = d
-		}
-	}
+	errs = append(errs, loadSession(getenv, &cfg)...)
 
 	primary, err := address(getenv("MAIL_MCP_PRIMARY_ADDRESS"))
 	if err != nil {
@@ -87,15 +69,62 @@ func Load(getenv func(string) string) (Config, error) {
 		fail("MAIL_MCP_DRAFT_SECRET must be at least %d characters", MinTokenLength)
 	}
 
-	switch getenv("MAIL_MCP_DRAFT_REPLACEMENT") {
-	case "enabled":
-		cfg.DraftReplacement = true
-	case "", "disabled":
-	default:
-		fail("MAIL_MCP_DRAFT_REPLACEMENT must be enabled or disabled")
-	}
-
 	return cfg, errors.Join(errs...)
+}
+
+// SignIn is what the sign-in command needs: where the Proton session is stored and the key
+// that seals it.
+type SignIn struct {
+	DataDir        string
+	SessionKeyFile string
+}
+
+// LoadSignIn reads the sign-in command's settings, MAIL_MCP_DATA_DIR and
+// MAIL_MCP_SESSION_KEY_FILE, under the same rules as the server's. It needs none of the
+// server's other settings.
+func LoadSignIn(getenv func(string) string) (SignIn, error) {
+	var cfg Config
+	if err := errors.Join(loadSession(getenv, &cfg)...); err != nil {
+		return SignIn{}, err
+	}
+	return SignIn{DataDir: cfg.DataDir, SessionKeyFile: cfg.SessionKeyFile}, nil
+}
+
+// loadSession reads the settings of the stored Proton session.
+func loadSession(getenv func(string) string, cfg *Config) []error {
+	var errs []error
+	cfg.DataDir = getenv("MAIL_MCP_DATA_DIR")
+	if cfg.DataDir == "" {
+		errs = append(errs, errors.New("MAIL_MCP_DATA_DIR is required"))
+	} else if fi, err := os.Stat(cfg.DataDir); err != nil || !fi.IsDir() {
+		errs = append(errs, errors.New("MAIL_MCP_DATA_DIR must be an existing directory"))
+	}
+	cfg.SessionKeyFile = getenv("MAIL_MCP_SESSION_KEY_FILE")
+	if cfg.SessionKeyFile == "" {
+		return append(errs, errors.New("MAIL_MCP_SESSION_KEY_FILE is required"))
+	}
+	if _, err := protonapi.ReadKey(cfg.SessionKeyFile); err != nil {
+		errs = append(errs, errors.New("MAIL_MCP_SESSION_KEY_FILE must name a readable file of 32 random bytes, raw or base64-encoded"))
+	}
+	if cfg.DataDir != "" && within(cfg.SessionKeyFile, cfg.DataDir) {
+		errs = append(errs, errors.New("MAIL_MCP_SESSION_KEY_FILE must not be inside MAIL_MCP_DATA_DIR: the data volume alone must not open the session"))
+	}
+	return errs
+}
+
+// within reports whether path is inside dir, following symbolic links where they resolve.
+func within(path, dir string) bool {
+	resolve := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
+		}
+		return p
+	}
+	rel, err := filepath.Rel(resolve(dir), resolve(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func or(v, def string) string {
@@ -123,20 +152,6 @@ func secret(getenv func(string) string, name string) (string, error) {
 		return "", fmt.Errorf("%s_FILE is empty", name)
 	}
 	return v, nil
-}
-
-// loopback accepts only a literal loopback IP with a port: Bridge must not be reached over a
-// network, and a hostname could resolve elsewhere.
-func loopback(addr string) error {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil || port == "" {
-		return errors.New("must be a loopback host:port such as 127.0.0.1:1143")
-	}
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
-		return errors.New("must be a loopback IP address such as 127.0.0.1")
-	}
-	return nil
 }
 
 // address accepts a bare email address and lower-cases it.

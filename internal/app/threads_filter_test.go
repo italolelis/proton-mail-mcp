@@ -25,7 +25,7 @@ func wantSubjects(t *testing.T, out listThreadsOut, want ...string) {
 }
 
 func TestListThreadsFiltersBySubject(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h)
 
 	wantSubjects(t, listThreads(t, h, map[string]any{"subject": "PROJECT"}), "Project plan")
@@ -33,7 +33,7 @@ func TestListThreadsFiltersBySubject(t *testing.T) {
 }
 
 func TestListThreadsFiltersBySender(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h)
 
 	wantSubjects(t, listThreads(t, h, map[string]any{"from": "BOB@elsewhere"}), "Unrelated")
@@ -42,18 +42,19 @@ func TestListThreadsFiltersBySender(t *testing.T) {
 }
 
 func TestListThreadsFiltersByRecipientInToOrCc(t *testing.T) {
-	h := testkit.Start(t)
-	h.IMAP.Append("INBOX", msg{
+	h := start(t)
+	deliver(t, h, msg{
 		id: "<to-1@sender.test>", from: "ann@sender.test", to: "carol@team.test",
 		subject: "To Carol", date: rfcDate(1), body: "x\n",
-	}.raw(), seen(), day(1))
-	h.IMAP.Append("INBOX", "Message-ID: <cc-1@sender.test>\r\nFrom: ann@sender.test\r\n"+
-		"To: dave@team.test\r\nCc: Carol <carol@team.test>\r\nSubject: Cc Carol\r\nDate: "+rfcDate(2)+
-		"\r\n\r\nx\r\n", seen(), day(2))
-	h.IMAP.Append("INBOX", msg{
+	}, delivery{at: day(1)})
+	deliver(t, h, msg{
+		id: "<cc-1@sender.test>", from: "ann@sender.test", to: "dave@team.test", cc: "Carol <carol@team.test>",
+		subject: "Cc Carol", date: rfcDate(2), body: "x\n",
+	}, delivery{at: day(2)})
+	deliver(t, h, msg{
 		id: "<to-2@sender.test>", from: "ann@sender.test", to: "dave@team.test",
 		subject: "To Dave", date: rfcDate(3), body: "x\n",
-	}.raw(), seen(), day(3))
+	}, delivery{at: day(3)})
 
 	wantSubjects(t, listThreads(t, h, map[string]any{"to": "carol@"}), "Cc Carol", "To Carol")
 }
@@ -62,15 +63,15 @@ func TestListThreadsFiltersByRecipientInToOrCc(t *testing.T) {
 func seedDays(t *testing.T, h *testkit.Harness, days ...int) {
 	t.Helper()
 	for _, n := range days {
-		h.IMAP.Append("INBOX", msg{
+		deliver(t, h, msg{
 			id: fmt.Sprintf("<day-%d@sender.test>", n), from: "ann@sender.test", to: testkit.PrimaryAddress,
 			subject: fmt.Sprintf("Day %d", n), date: rfcDate(n), body: "x\n",
-		}.raw(), seen(), day(n))
+		}, delivery{at: day(n)})
 	}
 }
 
 func TestListThreadsFiltersByTimeRangeSinceInclusiveUntilExclusive(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedDays(t, h, 1, 2, 3, 4)
 	ts := func(n int) string { return day(n).Format(time.RFC3339) }
 
@@ -91,7 +92,7 @@ func TestListThreadsFiltersByTimeRangeSinceInclusiveUntilExclusive(t *testing.T)
 }
 
 func TestListThreadsRejectsInvalidTimeRanges(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	cs := h.Connect(t)
 	for _, args := range []map[string]any{
 		{"since": "yesterday"},
@@ -106,7 +107,7 @@ func TestListThreadsRejectsInvalidTimeRanges(t *testing.T) {
 }
 
 func TestListThreadsFiltersUnreadOnlyAndKeepsMailUnread(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	answer := seedExchange(t, h)
 
 	out := listThreads(t, h, map[string]any{"unread_only": true})
@@ -114,21 +115,24 @@ func TestListThreadsFiltersUnreadOnlyAndKeepsMailUnread(t *testing.T) {
 	if len(out.Threads) == 1 && (!out.Threads[0].Unread || out.Threads[0].MessageCount != 3) {
 		t.Errorf("unread thread listed as read: %+v", out.Threads[0])
 	}
-	if h.IMAP.Seen("INBOX", answer) {
+	if !stillUnread(t, h, answer) {
 		t.Error("listing marked the unread answer as read")
 	}
 	wantSubjects(t, listThreads(t, h, map[string]any{"unread_only": false}), "Project plan", "Unrelated")
 }
 
 func TestListThreadsFiltersByTriageLabelAndTheThreadReadsWhole(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h) // labels only the original message "Triage: Reply"
-	h.IMAP.CreateMailbox("Labels/Triage: FYI")
+	addLabel(t, h, "Triage: FYI")
 
 	out := listThreads(t, h, map[string]any{"label": "Triage: Reply"})
 	wantSubjects(t, out, "Project plan")
 	if len(out.Threads) != 1 {
 		return
+	}
+	if out.Threads[0].MessageCount != 3 {
+		t.Errorf("a labeled Thread lists %d messages, want 3", out.Threads[0].MessageCount)
 	}
 	got := readThread(t, h, out.Threads[0].ThreadID)
 	if len(got.Messages) != 3 {
@@ -136,7 +140,7 @@ func TestListThreadsFiltersByTriageLabelAndTheThreadReadsWhole(t *testing.T) {
 	}
 
 	wantSubjects(t, listThreads(t, h, map[string]any{"label": "Triage: FYI"}))
-	// A Triage label that does not exist yet labels nothing.
+	// A Triage label that labels nothing yet (startup creates them all) matches nothing.
 	wantSubjects(t, listThreads(t, h, map[string]any{"label": "Triage: Waiting"}))
 
 	cs := h.Connect(t)
@@ -148,7 +152,7 @@ func TestListThreadsFiltersByTriageLabelAndTheThreadReadsWhole(t *testing.T) {
 }
 
 func TestCombinedFiltersMustAllHoldForOneMessage(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h)
 	ts := func(n int) string { return day(n).Format(time.RFC3339) }
 
@@ -177,10 +181,10 @@ func TestCombinedFiltersMustAllHoldForOneMessage(t *testing.T) {
 // only "Busy".
 func seedLongThread(t *testing.T, h *testkit.Harness, n int) {
 	t.Helper()
-	h.IMAP.Append("INBOX", msg{
+	deliver(t, h, msg{
 		id: "<older-1@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
 		subject: "Older", date: rfcDate(0), body: "x\n",
-	}.raw(), seen(), day(0))
+	}, delivery{at: day(0)})
 	for i := range n {
 		m := msg{
 			id: fmt.Sprintf("<busy-%d@sender.test>", i), from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
@@ -189,12 +193,12 @@ func seedLongThread(t *testing.T, h *testkit.Harness, n int) {
 		if i > 0 {
 			m.subject, m.inReplyTo, m.references = "Re: Busy", "<busy-0@sender.test>", "<busy-0@sender.test>"
 		}
-		h.IMAP.Append("INBOX", m.raw(), seen(), day(1).Add(time.Duration(i)*time.Minute))
+		deliver(t, h, m, delivery{at: day(1).Add(time.Duration(i) * time.Minute)})
 	}
 }
 
 func TestListThreadsFindsMatchesBeyondTheFirstPage(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedLongThread(t, h, 650)
 
 	for _, args := range []map[string]any{
@@ -215,7 +219,7 @@ func TestListThreadsFindsMatchesBeyondTheFirstPage(t *testing.T) {
 }
 
 func TestListThreadsLimitCountsDistinctMatchingThreads(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedLongThread(t, h, 250)
 
 	wantSubjects(t, listThreads(t, h, map[string]any{"limit": 1, "from": "ann"}), "Busy")
@@ -225,10 +229,11 @@ func TestListThreadsLimitCountsDistinctMatchingThreads(t *testing.T) {
 }
 
 func TestListingFetchesNoMessageBodies(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	seedExchange(t, h)
+	fetches := h.Proton.BodyFetches
 
-	before := h.IMAP.BodyFetches()
+	before := fetches()
 	for _, args := range []map[string]any{
 		{},
 		{"subject": "plan", "from": "ann", "to": "owner", "unread_only": true},
@@ -236,14 +241,14 @@ func TestListingFetchesNoMessageBodies(t *testing.T) {
 	} {
 		listThreads(t, h, args)
 	}
-	if n := h.IMAP.BodyFetches() - before; n != 0 {
+	if n := fetches() - before; n != 0 {
 		t.Errorf("list_threads fetched %d message bodies, want none", n)
 	}
 
 	// The probe does see body fetches.
 	out := listThreads(t, h, map[string]any{"subject": "Unrelated"})
 	readThread(t, h, out.Threads[0].ThreadID)
-	if h.IMAP.BodyFetches() == before {
+	if fetches() == before {
 		t.Error("read_thread fetched no body: the probe is blind")
 	}
 }
