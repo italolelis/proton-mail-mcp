@@ -2,14 +2,14 @@
 // find calls answer without asking Proton for more than its pending changes.
 //
 // The index is built once from paged metadata (Build), then kept current from Proton's event
-// stream: every List and Find first pulls the pending events once, and Poll keeps it warm
+// stream: every CatchUp, List, Find and Drafts first pulls the pending events once, and Poll keeps it warm
 // between calls. Pulling runs in the background, shared by the calls waiting for it, and each
 // call waits for it only up to its own deadline. Until the first build completes, List and
 // Find wait for it up to their deadline. Nothing here changes the mailbox: unread state, labels and locations stay as
 // they are.
 //
-// Interface for the tools: New, Build, Built, Poll, List, Find, Drafts, FetchMessage, Thread and
-// Message.
+// Interface for the tools: New, Build, Built, Poll, CatchUp, List, Find, Drafts, FetchMessage,
+// Thread and Message.
 package threadindex
 
 import (
@@ -157,9 +157,10 @@ func (x *Index) Poll(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// fresh makes the index ready to answer a tool call: it waits for the first build up to ctx's
-// deadline (MaxBuildWait without one), then pulls the pending events once.
-func (x *Index) fresh(ctx context.Context) error {
+// CatchUp makes the index ready to answer a tool call: it waits for the first build up to
+// ctx's deadline (MaxBuildWait without one), then pulls the pending events once. List, Find
+// and Drafts call it themselves; a tool that uses none of them calls it before it answers.
+func (x *Index) CatchUp(ctx context.Context) error {
 	if !x.Built() {
 		// While the first build runs, a broken session or an unreachable Proton is the
 		// answer, not a wait that cannot end well.
@@ -320,7 +321,7 @@ type Filter struct {
 // List returns up to limit Threads with a message matching f, most recently active first.
 // Each Thread holds all its messages, not only the matching ones.
 func (x *Index) List(ctx context.Context, f Filter, limit int) ([]Thread, error) {
-	if err := x.fresh(ctx); err != nil {
+	if err := x.CatchUp(ctx); err != nil {
 		return nil, err
 	}
 	x.mu.RLock()
@@ -347,7 +348,7 @@ func (x *Index) List(ctx context.Context, f Filter, limit int) ([]Thread, error)
 
 // Find returns the Thread id; ErrNotFound when the index holds none of its messages.
 func (x *Index) Find(ctx context.Context, id string) (Thread, error) {
-	if err := x.fresh(ctx); err != nil {
+	if err := x.CatchUp(ctx); err != nil {
 		return Thread{}, err
 	}
 	x.mu.RLock()
@@ -362,7 +363,7 @@ func (x *Index) Find(ctx context.Context, id string) (Thread, error) {
 // Drafts returns the account's drafts whose ExternalID match accepts, Trash left out, after
 // catching up on pending changes.
 func (x *Index) Drafts(ctx context.Context, match func(externalID string) bool) ([]proton.Message, error) {
-	if err := x.fresh(ctx); err != nil {
+	if err := x.CatchUp(ctx); err != nil {
 		return nil, err
 	}
 	x.mu.RLock()

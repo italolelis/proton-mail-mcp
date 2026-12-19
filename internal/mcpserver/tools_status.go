@@ -2,11 +2,17 @@ package mcpserver
 
 import (
 	"context"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
+
+// statusCatchUpWait bounds mailbox_status's catch-up, so the status answers promptly however
+// Proton's event stream fares.
+const statusCatchUpWait = 2 * time.Second
 
 type statusIn struct{}
 
@@ -25,6 +31,7 @@ func registerStatus(ts *toolset) {
 			"and which Triage labels exist. Call it before starting triage.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ statusIn) (*mcp.CallToolResult, statusOut, error) {
+		catchUp(ctx, ts.deps.Index)
 		a := ts.deps.Access.Assess(ctx)
 		out := statusOut{
 			Access:           string(a.State),
@@ -38,4 +45,15 @@ func registerStatus(ts *toolset) {
 		}
 		return nil, out, nil
 	})
+}
+
+// catchUp pulls the index's pending events for mailbox_status, for at most statusCatchUpWait.
+// It never waits for the first build, and a failure is left for the assessment to report.
+func catchUp(ctx context.Context, x *threadindex.Index) {
+	if !x.Built() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, statusCatchUpWait)
+	defer cancel()
+	_ = x.CatchUp(ctx)
 }
