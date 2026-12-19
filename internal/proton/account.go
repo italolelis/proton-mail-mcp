@@ -1,5 +1,5 @@
 // Package proton is the port between the Mail server and one Proton account: the only way the
-// Mail server reaches Proton on the Proton backend (ADR-0002).
+// Mail server reaches Proton (ADR-0002).
 //
 // It holds domain types, errors and the Account interface; it never imports go-proton-api.
 // Two adapters implement Account: the real one on go-proton-api, and an in-memory one for the

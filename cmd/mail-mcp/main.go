@@ -1,14 +1,12 @@
 // Command mail-mcp is the Mail server: bearer-authenticated MCP over streamable HTTP at /mcp,
-// backed by Proton Mail Bridge IMAP on loopback (or, with MAIL_MCP_BACKEND=proton, the Proton
-// API), with /healthz for monitoring.
+// backed by the Proton API, with /healthz for monitoring.
 //
 // Configuration comes from MAIL_MCP_* environment variables (see docs/setup.md). Audit records
 // go to stdout as JSON lines; operational logs go to stderr.
 //
-// "mail-mcp sign-in" is the mailbox owner's interactive sign-in for the Proton backend: it
-// asks for the Proton username, password, TOTP code and, for two-password accounts, the
-// mailbox password, then stores the session the server restores, and exits. The server itself
-// never asks.
+// "mail-mcp sign-in" is the mailbox owner's interactive sign-in: it asks for the Proton
+// username, password, TOTP code and, for two-password accounts, the mailbox password, then
+// stores the session the server restores, and exits. The server itself never asks.
 package main
 
 import (
@@ -68,10 +66,10 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Bridge or Proton may not be reachable yet, so keep trying in the background while the
-	// server serves; label_thread creates a missing label on demand meanwhile. A startup
-	// error no retry can fix, such as an allowed address the Proton account lacks, stops
-	// the server.
+	// Proton may not be reachable yet, or the session may still need a sign-in, so keep
+	// trying in the background while the server serves; label_thread creates a missing label
+	// on demand meanwhile. A startup error no retry can fix, such as an allowed address the
+	// Proton account lacks, stops the server.
 	errc := make(chan error, 2)
 	go func() {
 		err := a.StartupRetrying(ctx, time.Second, func(err error) {

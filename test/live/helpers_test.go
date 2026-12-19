@@ -1,7 +1,7 @@
 //go:build live
 
-// Package live is the opt-in suite that runs the Mail server on the Proton backend against the
-// owner's real Proton test account. It checks what the in-memory and fake-server tests cannot
+// Package live is the opt-in suite that runs the Mail server against the owner's real Proton
+// test account. It checks what the in-memory and fake-server tests cannot
 // model: a session the owner stored with the sign-in command restoring across a restart,
 // Proton's own conversation grouping, a Reply draft landing in its parent's conversation, the
 // Server draft marker surviving Proton, and how Proton stores draft bodies.
@@ -68,10 +68,7 @@ func liveEnv(t *testing.T) env {
 		t.Skip("set MAIL_MCP_LIVE=1 and the variables in docs/setup.md (Live suite against Proton)")
 	}
 	getenv := func(k string) string {
-		switch k {
-		case "MAIL_MCP_BACKEND":
-			return string(config.BackendProton)
-		case "MAIL_MCP_TOKEN":
+		if k == "MAIL_MCP_TOKEN" {
 			// Only the suite's own client presents it, to an in-process server.
 			if v := os.Getenv(k); v != "" {
 				return v
@@ -128,7 +125,7 @@ func refreshToken(t *testing.T, cfg config.Config) string {
 func process(t *testing.T, e env, name string, fn func(t *testing.T, h *testkit.Harness, cs *mcp.ClientSession)) {
 	t.Helper()
 	step(t, name, func(t *testing.T) {
-		h := testkit.ServeProton(t, e.cfg)
+		h := testkit.Serve(t, e.cfg)
 		if err := h.WaitStartupWithin(t, startupWait); err != nil {
 			t.Fatalf("startup: %v", err)
 		}

@@ -1,6 +1,7 @@
 // Package testkit runs the Mail server end to end for tests: the real HTTP handler on an
-// httptest server, a Bridge-like IMAP fake behind it, an MCP client with a bearer token, and a
-// captured audit stream. Tests drive it only through the public MCP and HTTP surface.
+// httptest server, an in-memory Proton account (or the real Proton adapter against a fake Proton
+// server) behind it, an MCP client with a bearer token, and a captured audit stream. Tests drive
+// it only through the public MCP and HTTP surface.
 package testkit
 
 import (
@@ -19,7 +20,6 @@ import (
 
 	"github.com/italolelis/proton-mail-mcp/internal/app"
 	"github.com/italolelis/proton-mail-mcp/internal/config"
-	"github.com/italolelis/proton-mail-mcp/internal/testkit/imapfake"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit/protonfake"
 )
 
@@ -35,56 +35,18 @@ const (
 	AliasAddress   = "alias@example.test"
 )
 
-// Harness is one running Mail server wired to one IMAP fake, or on the Proton backend to one
-// in-memory Proton account.
+// Harness is one running Mail server wired to one in-memory Proton account, or to the real
+// Proton adapter.
 type Harness struct {
-	// IMAP is the Bridge fake; nil on the Proton backend.
-	IMAP *imapfake.Fake
-	// Proton is the in-memory Proton account; nil on the Bridge backend.
+	// Proton is the in-memory Proton account; nil when the server runs the real Proton adapter.
 	Proton *protonfake.Fake
 	URL    string
 	Config config.Config
 	audit  *syncBuffer
-	// startup reports the served app's background startup on the Proton backend.
+	// startup reports the served app's background startup.
 	startup *startupRun
 	// appOpts wire every app the harness starts, restarts included.
 	appOpts []app.Option
-}
-
-// Start runs the Mail server against a fresh IMAP fake. Options adjust the configuration
-// before the server starts.
-func Start(t testing.TB, opts ...func(*config.Config)) *Harness {
-	t.Helper()
-	fake := imapfake.Start(t)
-	cfg := config.Config{
-		Token: Token,
-		Bridge: config.Bridge{
-			Addr:               fake.Addr(),
-			Username:           fake.Username(),
-			Password:           fake.Password(),
-			InsecureSkipVerify: true,
-		},
-		PrimaryAddress:   PrimaryAddress,
-		AllowedAddresses: []string{PrimaryAddress, AliasAddress},
-		Limits:           config.DefaultLimits(),
-		DraftSecret:      DraftSecret,
-		DraftReplacement: true,
-	}
-	for _, o := range opts {
-		o(&cfg)
-	}
-	h := Serve(t, cfg)
-	h.IMAP = fake
-	return h
-}
-
-// Serve runs the Mail server with cfg against whatever Bridge cfg names, such as a live Bridge
-// in the opt-in integration suite. Each call is a separate server process with its own audit
-// stream, so calling it again with the same cfg is a restart. IMAP is nil.
-func Serve(t testing.TB, cfg config.Config) *Harness {
-	t.Helper()
-	h, _ := serve(t, cfg)
-	return h
 }
 
 func serve(t testing.TB, cfg config.Config, opts ...app.Option) (*Harness, *app.App) {

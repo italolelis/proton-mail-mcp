@@ -13,7 +13,7 @@ import (
 )
 
 func TestProtonStatusReportsAllowedAddressesAndTheTriageLabelsStartupCreated(t *testing.T) {
-	h := testkit.StartProton(t)
+	h := testkit.Start(t)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}
@@ -40,11 +40,11 @@ func TestProtonStatusReportsAllowedAddressesAndTheTriageLabelsStartupCreated(t *
 }
 
 func TestProtonStartupCreatesOnlyMissingTriageLabelsAndLeavesTheOwnersAlone(t *testing.T) {
-	account := testkit.NewProtonAccount()
+	account := testkit.NewAccount()
 	account.AddLabel("Triage: Reply", proton.KindLabel)
 	account.AddLabel("Personal", proton.KindLabel)
 	account.AddLabel("Triage: Waiting", proton.KindFolder)
-	h := testkit.StartProtonOn(t, account)
+	h := testkit.StartOn(t, account)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestProtonStartupCreatesOnlyMissingTriageLabelsAndLeavesTheOwnersAlone(t *t
 }
 
 func TestProtonStartupStopsOnAnAllowedAddressTheAccountLacks(t *testing.T) {
-	h := testkit.StartProton(t, func(c *config.Config) {
+	h := testkit.Start(t, func(c *config.Config) {
 		c.AllowedAddresses = append(c.AllowedAddresses, "typo@example.test")
 	})
 
@@ -85,9 +85,9 @@ func TestProtonStartupStopsOnAnAllowedAddressTheAccountLacks(t *testing.T) {
 }
 
 func TestProtonStartupRetriesUntilProtonIsReachable(t *testing.T) {
-	account := testkit.NewProtonAccount()
+	account := testkit.NewAccount()
 	account.Down()
-	h := testkit.StartProtonOn(t, account)
+	h := testkit.StartOn(t, account)
 
 	h.WaitStartupFailure(t)
 	if st := status(t, h); st.Access != "unreachable" || len(st.TriageLabels) != 0 {
@@ -107,7 +107,7 @@ func TestProtonStartupRetriesUntilProtonIsReachable(t *testing.T) {
 }
 
 func TestProtonStatusReportsSignInNeeded(t *testing.T) {
-	h := testkit.StartProton(t)
+	h := testkit.Start(t)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}
@@ -127,12 +127,12 @@ func TestProtonStatusReportsSignInNeeded(t *testing.T) {
 }
 
 func TestProtonStatusReportsTheIndexBuildingUntilItsFirstBuildCompletes(t *testing.T) {
-	account := testkit.NewProtonAccount()
+	account := testkit.NewAccount()
 	account.AddMessage(proton.FullMessage{Message: proton.Message{
 		Subject: "Hello", LabelIDs: []string{proton.InboxLabel, proton.AllMailLabel}, Unread: true,
 	}})
 	account.HoldMetadata()
-	h := testkit.StartProtonOn(t, account)
+	h := testkit.StartOn(t, account)
 
 	if st := status(t, h); st.Access != "index_building" {
 		t.Errorf("during the first build: access = %q, want index_building", st.Access)
@@ -148,7 +148,7 @@ func TestProtonStatusReportsTheIndexBuildingUntilItsFirstBuildCompletes(t *testi
 }
 
 func TestProtonStatusRecoversWhenProtonReturns(t *testing.T) {
-	h := testkit.StartProton(t)
+	h := testkit.Start(t)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}

@@ -1,5 +1,4 @@
-// Package threadindex owns the mailbox's Threads on the Proton backend. It keeps the Proton
-// account's message metadata in memory, grouped by Proton conversation, so list, filter and
+// Package threadindex owns the mailbox's Threads. It keeps the Proton account's message metadata in memory, grouped by Proton conversation, so list, filter and
 // find calls answer without asking Proton for more than its pending changes.
 //
 // The index is built once from paged metadata (Build), then kept current from Proton's event

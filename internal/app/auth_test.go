@@ -13,7 +13,7 @@ import (
 )
 
 func TestClientWithoutValidTokenCannotInitialize(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	for name, token := range map[string]string{
 		"missing token": "",
 		"wrong token":   "not-the-token",
@@ -30,7 +30,7 @@ func TestClientWithoutValidTokenCannotInitialize(t *testing.T) {
 }
 
 func TestRawRequestsWithoutValidTokenAreRejected(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	bodies := map[string]string{
 		"initialize": `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}`,
 		"tools/list": `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
@@ -60,7 +60,7 @@ func TestRawRequestsWithoutValidTokenAreRejected(t *testing.T) {
 // seven tools of the Release 1 spec: triage and drafting only, nothing that sends, deletes or
 // moves mail.
 func TestAuthenticatedClientDiscoversExactlyTheSevenReleaseTools(t *testing.T) {
-	h := testkit.Start(t)
+	h := start(t)
 	cs := h.Connect(t)
 
 	res, err := cs.ListTools(context.Background(), &mcp.ListToolsParams{})

@@ -3,22 +3,15 @@
 // HTML becomes plain text; a link keeps its visible text followed by `[link: host]`, so its
 // path and query (which may carry tokens) never reach the agent; images and scripts are dropped. Bare URLs
 // in plain text are rewritten the same way. Each rendered body is capped at MaxRunes.
-// Attachments are reported as metadata only. Everything returned is still untrusted data.
+// Everything returned is still untrusted data.
 package sanitize
 
 import (
-	"bytes"
-	"errors"
 	"io"
-	"mime"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	gomessage "github.com/emersion/go-message"
-	_ "github.com/emersion/go-message/charset" // decode non-UTF-8 charsets
-	"github.com/emersion/go-message/mail"
 )
 
 // MaxRunes caps one rendered body.
@@ -30,80 +23,14 @@ const maxPartBytes = 4 * MaxRunes * 4
 // TruncatedMarker ends a body that was cut.
 const TruncatedMarker = "\n[truncated]"
 
-// Attachment is an attachment's metadata. Filename and ContentType are untrusted data.
-type Attachment struct {
-	Filename    string
-	ContentType string
-	// Size is the decoded size in bytes, as far as the message was read.
-	Size int64
-}
-
 // Rendered is one message's body as an agent sees it.
 type Rendered struct {
-	Text        string
-	Truncated   bool
-	Attachments []Attachment
-	// AttachmentsTruncated says the message was cut before its end, so attachments after the
-	// cut are missing from Attachments and the last one's Size may be short.
-	AttachmentsTruncated bool
-}
-
-// Render renders a raw RFC 5322 message. incomplete says raw was cut before its end, so the
-// body is marked truncated.
-func Render(raw []byte, incomplete bool) Rendered {
-	var out Rendered
-	var plain, html string
-	var plainSeen, htmlSeen, partCut bool
-
-	mr, err := mail.CreateReader(bytes.NewReader(raw))
-	if err != nil && !gomessage.IsUnknownCharset(err) && !gomessage.IsUnknownEncoding(err) {
-		return Rendered{Text: "[body could not be parsed]", Truncated: incomplete, AttachmentsTruncated: incomplete}
-	}
-	for {
-		p, err := mr.NextPart()
-		if errors.Is(err, io.EOF) || (err != nil && p == nil) {
-			break
-		}
-		switch h := p.Header.(type) {
-		case *mail.InlineHeader:
-			ct, params, _ := h.ContentType()
-			switch {
-			case strings.HasPrefix(ct, "image/"):
-				// Inline images are omitted entirely.
-			case ct == "text/plain" && !plainSeen:
-				plain, partCut = readText(p.Body)
-				plainSeen = true
-			case ct == "text/html" && !htmlSeen:
-				var cut bool
-				html, cut = readText(p.Body)
-				partCut = partCut || cut
-				htmlSeen = true
-			case ct == "text/plain" || ct == "text/html":
-				// A later alternative or inline text part: not shown.
-			default:
-				out.Attachments = append(out.Attachments, attachment(params["name"], ct, p.Body))
-			}
-		case *mail.AttachmentHeader:
-			ct, _, _ := h.ContentType()
-			name, _ := h.Filename()
-			out.Attachments = append(out.Attachments, attachment(name, ct, p.Body))
-		}
-	}
-
-	var text string
-	switch {
-	case plainSeen:
-		text = cleanText(plain)
-	case htmlSeen:
-		text = HTMLToText(html)
-	}
-	out.AttachmentsTruncated = incomplete
-	return finish(out, text, incomplete || partCut)
+	Text      string
+	Truncated bool
 }
 
 // RenderText renders a body already decoded to text, as Proton returns a decrypted one:
-// mimeType text/html is converted, anything else is treated as plain text. The rules are
-// Render's; the result lists no attachments.
+// mimeType text/html is converted, anything else is treated as plain text.
 func RenderText(mimeType, body string) Rendered {
 	b, cut := readText(strings.NewReader(body))
 	if mimeType == "text/html" {
@@ -129,16 +56,6 @@ func readText(r io.Reader) (string, bool) {
 		b = b[:maxPartBytes]
 	}
 	return strings.ToValidUTF8(string(b), "�"), cut
-}
-
-func attachment(name, ct string, body io.Reader) Attachment {
-	n, _ := io.Copy(io.Discard, body)
-	if name == "" {
-		if _, params, err := mime.ParseMediaType(ct); err == nil {
-			name = params["name"]
-		}
-	}
-	return Attachment{Filename: cleanLine(name), ContentType: cleanLine(ct), Size: n}
 }
 
 var bareURL = regexp.MustCompile(`(?i)\b(?:https?|ftp)://[^\s<>"'()\[\]]+`)
@@ -173,18 +90,6 @@ func cleanText(s string) string {
 		out = append(out, l)
 	}
 	return strings.TrimSpace(strings.Join(out, "\n"))
-}
-
-// cleanLine makes a header-like value one safe line.
-func cleanLine(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-	s, _ = capRunes(strings.Join(strings.Fields(s), " "), 256)
-	return s
 }
 
 // capRunes cuts s to n runes.

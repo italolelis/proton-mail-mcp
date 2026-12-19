@@ -15,7 +15,7 @@ func TestProtonStatusAndHealthzAreOKWithAStoredSession(t *testing.T) {
 	s := protonserver.Start(t)
 	s.SignIn()
 	calls := s.Calls()
-	h := testkit.StartProtonAPI(t, s)
+	h := testkit.StartAPI(t, s)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestProtonStatusAndHealthzAreOKWithAStoredSession(t *testing.T) {
 
 func TestWithoutAStoredSessionTheServerSaysSignInIsNeededUntilTheOwnerSignsIn(t *testing.T) {
 	s := protonserver.Start(t)
-	h := testkit.StartProtonAPI(t, s)
+	h := testkit.StartAPI(t, s)
 	h.WaitStartupFailure(t)
 
 	if st := status(t, h); st.Access != "sign_in_needed" {
@@ -65,7 +65,7 @@ func TestWithoutAStoredSessionTheServerSaysSignInIsNeededUntilTheOwnerSignsIn(t 
 func TestARevokedSessionTurnsHealthzToSignInNeededWithoutALogin(t *testing.T) {
 	s := protonserver.Start(t)
 	s.SignIn()
-	h := testkit.StartProtonAPI(t, s)
+	h := testkit.StartAPI(t, s)
 	if err := h.WaitStartup(t); err != nil {
 		t.Fatalf("startup: %v", err)
 	}

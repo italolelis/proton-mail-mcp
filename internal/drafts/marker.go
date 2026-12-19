@@ -1,20 +1,18 @@
-// Package drafts creates and recognises Server drafts: drafts the Mail server wrote to Bridge's
-// Drafts mailbox, as opposed to the owner's own drafts, which it never touches.
+// Package drafts creates and recognises Server drafts: drafts the Mail server saved in the
+// Proton account, as opposed to the owner's own drafts, which it never touches.
 //
-// Bridge forwards only Subject, To, Cc, Bcc, the body and the Message-ID of an appended draft
-// (the Message-ID becomes the Proton ExternalID and comes back on fetch). Custom headers,
-// In-Reply-To and References are dropped. So everything the Mail server must know about its own
-// draft after a restart lives in the Message-ID:
+// The Mail server keeps no record of its drafts. Everything it must know about its own draft
+// after a restart lives in the draft's ExternalID (the Message-ID Proton gives it), written
+// bare because Proton refuses angle brackets:
 //
-//	<mcp1.<kind>.<nonce>.<mac>.<stamp>@<domain>>
+//	mcp1.<kind>.<nonce>.<mac>.<stamp>@<domain>
 //
 // kind is the draft kind, nonce is random, and mac is an HMAC-SHA256 over the version, kind and
 // nonce keyed with the operator's draft secret. Only a holder of the secret can mint a marker,
 // so a user's draft, or a copy of the marker shape or domain, proves nothing. The draft ID is
 // everything before the stamp; every version of a draft shares it. The stamp is an HMAC over
 // the draft ID and the content this version was written with (sender, recipients, subject and
-// body), so a version whose content no longer matches its stamp was changed outside the Mail
-// server. The domain is cosmetic and ignored when verifying.
+// body); each update writes a fresh stamp. The domain is cosmetic and ignored when verifying.
 package drafts
 
 import (
@@ -23,10 +21,9 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"errors"
+	"net/mail"
 	"slices"
 	"strings"
-
-	"github.com/emersion/go-message/mail"
 )
 
 // Kind is the kind of a Server draft.
@@ -129,9 +126,9 @@ func (c Codec) stamp(id string, env envelope, body string) string {
 	return strings.ToLower(b32.EncodeToString(h.Sum(nil)[:macBytes]))
 }
 
-// canonical is the content a stamp covers, in a form Bridge's round trip should not change:
-// bare lower-case addresses with each list sorted, the subject with runs of space collapsed,
-// and the body with LF line endings and no trailing space on any line or at the end.
+// canonical is the content a stamp covers, in a form a round trip through Proton should not
+// change: bare lower-case addresses with each list sorted, the subject with runs of space
+// collapsed, and the body with LF line endings and no trailing space on any line or at the end.
 func canonical(env envelope, body string) string {
 	list := func(as []*mail.Address) string {
 		out := make([]string, 0, len(as))

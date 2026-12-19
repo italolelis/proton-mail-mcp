@@ -19,7 +19,7 @@ func threadIDOfSubject(t *testing.T, h *testkit.Harness, subject string) string 
 }
 
 func TestProtonThreadIDIsTheConversationAndSurvivesARestart(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	seedExchange(t, h)
 	id := threadIDOfSubject(t, h, "Project plan")
 	if id != "conversation:plan-1@sender.test" {
@@ -27,7 +27,7 @@ func TestProtonThreadIDIsTheConversationAndSurvivesARestart(t *testing.T) {
 	}
 
 	// A second server on the same account has never seen the ID.
-	restarted := testkit.StartProtonOn(t, h.Proton)
+	restarted := testkit.StartOn(t, h.Proton)
 	if err := restarted.WaitStartup(t); err != nil {
 		t.Fatalf("startup after restart: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestProtonThreadIDIsTheConversationAndSurvivesARestart(t *testing.T) {
 }
 
 func TestProtonReadThreadFetchesOnlyTheThreadsBodies(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	seedExchange(t, h)
 	id := threadIDOfSubject(t, h, "Project plan")
 
@@ -53,7 +53,7 @@ func TestProtonReadThreadFetchesOnlyTheThreadsBodies(t *testing.T) {
 }
 
 func TestProtonReadThreadSeesMailChangedSinceListing(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	answer := seedExchange(t, h)
 	id := threadIDOfSubject(t, h, "Project plan")
 
@@ -87,7 +87,7 @@ func TestProtonReadThreadSeesMailChangedSinceListing(t *testing.T) {
 }
 
 func TestProtonReadThreadRefusesUnknownAndOldFormatIDsAsNotFound(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	seedExchange(t, h)
 	gone := threadIDOfSubject(t, h, "Unrelated")
 	for _, id := range protonIDs(t, h, gone) {
@@ -127,7 +127,7 @@ func TestProtonReadThreadRefusesUnknownAndOldFormatIDsAsNotFound(t *testing.T) {
 }
 
 func TestProtonReadThreadReportsALostSessionAndAnUnreachableProton(t *testing.T) {
-	h := startProtonReady(t)
+	h := start(t)
 	seedExchange(t, h)
 	id := threadIDOfSubject(t, h, "Project plan")
 	cs := h.Connect(t)

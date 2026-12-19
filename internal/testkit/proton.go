@@ -21,27 +21,26 @@ const UnlistedAddress = "unlisted@example.test"
 // StartupWait bounds how long the harness waits for the served app's startup.
 const StartupWait = 5 * time.Second
 
-// NewProtonAccount returns an in-memory Proton account with the harness's addresses:
+// NewAccount returns an in-memory Proton account with the harness's addresses:
 // PrimaryAddress, AliasAddress and UnlistedAddress.
-func NewProtonAccount() *protonfake.Fake {
+func NewAccount() *protonfake.Fake {
 	return protonfake.New(PrimaryAddress, AliasAddress, UnlistedAddress)
 }
 
-// StartProton runs the Mail server on the Proton backend against a fresh NewProtonAccount.
-func StartProton(t testing.TB, opts ...func(*config.Config)) *Harness {
+// Start runs the Mail server against a fresh NewAccount.
+func Start(t testing.TB, opts ...func(*config.Config)) *Harness {
 	t.Helper()
-	return StartProtonOn(t, NewProtonAccount(), opts...)
+	return StartOn(t, NewAccount(), opts...)
 }
 
-// StartProtonOn runs the Mail server on the Proton backend against account, which a test may
+// StartOn runs the Mail server against account, which a test may
 // set up or break first. As the deployed server does, it runs the startup in the background,
 // retrying until it succeeds or fails for good; WaitStartup reports its outcome. Options
 // adjust the configuration before the server starts.
-func StartProtonOn(t testing.TB, account *protonfake.Fake, opts ...func(*config.Config)) *Harness {
+func StartOn(t testing.TB, account *protonfake.Fake, opts ...func(*config.Config)) *Harness {
 	t.Helper()
 	cfg := config.Config{
 		Token:            Token,
-		Backend:          config.BackendProton,
 		PrimaryAddress:   PrimaryAddress,
 		AllowedAddresses: []string{PrimaryAddress, AliasAddress},
 		Limits:           config.DefaultLimits(),
@@ -56,11 +55,11 @@ func StartProtonOn(t testing.TB, account *protonfake.Fake, opts ...func(*config.
 	return h
 }
 
-// StartProtonAPI runs the Mail server on the Proton backend wired as deployed: the real
+// StartAPI runs the Mail server wired as deployed: the real
 // Proton adapter, reaching the fake Proton server s, with the session s stores. The owner's
-// address on s is the only allowed address. As StartProtonOn, it runs the startup in the
+// address on s is the only allowed address. As StartOn, it runs the startup in the
 // background.
-func StartProtonAPI(t testing.TB, s *protonserver.Server, opts ...func(*config.Config)) *Harness {
+func StartAPI(t testing.TB, s *protonserver.Server, opts ...func(*config.Config)) *Harness {
 	t.Helper()
 	// The key lives outside the data directory, as configuration requires.
 	keyFile := filepath.Join(t.TempDir(), "session-key")
@@ -69,7 +68,6 @@ func StartProtonAPI(t testing.TB, s *protonserver.Server, opts ...func(*config.C
 	}
 	cfg := config.Config{
 		Token:            Token,
-		Backend:          config.BackendProton,
 		PrimaryAddress:   s.Email,
 		AllowedAddresses: []string{s.Email},
 		Limits:           config.DefaultLimits(),
@@ -85,12 +83,12 @@ func StartProtonAPI(t testing.TB, s *protonserver.Server, opts ...func(*config.C
 	return h
 }
 
-// ServeProton runs the Mail server on the Proton backend with cfg, wired as deployed: the real
+// Serve runs the Mail server with cfg, wired as deployed: the real
 // Proton adapter against Proton itself, restoring the session stored in cfg's data
-// directory. As StartProtonOn, it runs the startup in the background; WaitStartupWithin
+// directory. As StartOn, it runs the startup in the background; WaitStartupWithin
 // reports its outcome. Each call is a separate server process, so calling it again with the
 // same cfg is a restart.
-func ServeProton(t testing.TB, cfg config.Config) *Harness {
+func Serve(t testing.TB, cfg config.Config) *Harness {
 	t.Helper()
 	h, a := serve(t, cfg)
 	h.runStartup(t, a)
@@ -113,7 +111,7 @@ func (h *Harness) runStartup(t testing.TB, a *app.App) {
 	})
 }
 
-// WaitStartup waits for the served app's startup on the Proton backend and returns its error:
+// WaitStartup waits for the served app's startup and returns its error:
 // nil once it succeeded, or the error that stopped it for good.
 func (h *Harness) WaitStartup(t testing.TB) error {
 	t.Helper()
