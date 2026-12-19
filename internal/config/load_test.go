@@ -67,6 +67,37 @@ func TestLoadReadsTheDraftReplacementSetting(t *testing.T) {
 	}
 }
 
+func TestLoadDefaultsToTheBridgeBackend(t *testing.T) {
+	for _, v := range []string{"", "bridge"} {
+		cfg, err := config.Load(env(map[string]string{"MAIL_MCP_BACKEND": v}))
+		if err != nil {
+			t.Fatalf("MAIL_MCP_BACKEND=%q: %v", v, err)
+		}
+		if cfg.Proton() {
+			t.Errorf("MAIL_MCP_BACKEND=%q selects the Proton backend, want Bridge", v)
+		}
+	}
+}
+
+func TestLoadSelectsTheProtonBackendWithoutBridgeSettings(t *testing.T) {
+	cfg, err := config.Load(env(map[string]string{
+		"MAIL_MCP_BACKEND":         "proton",
+		"MAIL_MCP_BRIDGE_USERNAME": "",
+		"MAIL_MCP_BRIDGE_PASSWORD": "",
+		"MAIL_MCP_BRIDGE_ADDR":     "bridge.internal:1143",
+		"MAIL_MCP_BRIDGE_TIMEOUT":  "soon",
+	}))
+	if err != nil {
+		t.Fatalf("Proton backend without Bridge settings: %v", err)
+	}
+	if !cfg.Proton() {
+		t.Error("MAIL_MCP_BACKEND=proton does not select the Proton backend")
+	}
+	if want := []string{"owner@example.test", "alias@example.test"}; !slices.Equal(cfg.AllowedAddresses, want) {
+		t.Errorf("AllowedAddresses = %v, want %v", cfg.AllowedAddresses, want)
+	}
+}
+
 func TestLoadNormalisesAddressesWithPrimaryFirst(t *testing.T) {
 	cfg, err := config.Load(env(nil))
 	if err != nil {
@@ -142,6 +173,7 @@ func TestLoadRejectsUnsafeOrIncompleteConfiguration(t *testing.T) {
 		"missing draft secret":                     {"MAIL_MCP_DRAFT_SECRET": ""},
 		"short draft secret":                       {"MAIL_MCP_DRAFT_SECRET": "draft-secret-canary"},
 		"unknown draft replacement setting":        {"MAIL_MCP_DRAFT_REPLACEMENT": "yes"},
+		"unknown backend":                          {"MAIL_MCP_BACKEND": "imap"},
 	}
 	for name, overrides := range cases {
 		t.Run(name, func(t *testing.T) {

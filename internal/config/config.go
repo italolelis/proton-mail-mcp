@@ -27,7 +27,24 @@ type Config struct {
 	// DraftReplacement enables update_draft. It stays off until the operator has verified,
 	// with the integration suite, that Server drafts survive Bridge's round trip.
 	DraftReplacement bool
+	// Backend is how the Mail server reaches the mailbox. The zero value is BackendBridge.
+	Backend Backend
 }
+
+// Backend names a way to reach the mailbox.
+type Backend string
+
+// Backends.
+const (
+	// BackendBridge reaches the mailbox through Bridge's IMAP service. It is the default.
+	BackendBridge Backend = "bridge"
+	// BackendProton reaches the mailbox through the Proton API. The Bridge settings do not
+	// apply to it.
+	BackendProton Backend = "proton"
+)
+
+// Proton reports whether the Mail server uses the Proton backend.
+func (c Config) Proton() bool { return c.Backend == BackendProton }
 
 // Bridge is the IMAP connection to Proton Mail Bridge.
 type Bridge struct {
