@@ -80,10 +80,8 @@ func action(a proton.DraftAction) (gpa.CreateDraftAction, error) {
 		return gpa.ReplyAction, nil
 	case proton.ReplyAll:
 		return gpa.ReplyAllAction, nil
-	case proton.Forward:
-		return gpa.ForwardAction, nil
 	}
-	return 0, errors.New("a draft with a parent needs a reply or forward action")
+	return 0, errors.New("a draft with a parent needs a reply action")
 }
 
 func pointers(as []mail.Address) []*mail.Address {

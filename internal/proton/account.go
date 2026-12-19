@@ -199,7 +199,6 @@ const (
 	NoAction DraftAction = iota
 	Reply
 	ReplyAll
-	Forward
 )
 
 // Draft is the content of a draft to create or update.
