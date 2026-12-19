@@ -45,28 +45,15 @@ jobs:
       - name: Unit and MCP-surface tests
         run: go test -race ./...
 
-  images:
-    # Pull requests build both images to prove the Dockerfiles still work, but do not
-    # publish them. Only pushes to main and tags produce packages.
-    name: Build ${{ matrix.name }} image (publish on push)
+  image:
+    # Pull requests build the image for both platforms to prove the Dockerfile still works,
+    # but do not publish it. Only pushes to main and tags produce packages.
+    name: Build mail-mcp image (publish on push)
     runs-on: ubuntu-latest
     needs: [checks]
     permissions:
       contents: read
       packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: mail-mcp
-            image: ghcr.io/italolelis/proton-mail-mcp
-            dockerfile: Dockerfile
-            platforms: linux/amd64,linux/arm64
-          - name: bridge
-            image: ghcr.io/italolelis/proton-mail-mcp-bridge
-            dockerfile: docker/bridge/Dockerfile
-            # Proton ships Linux Bridge for amd64 only.
-            platforms: linux/amd64
     steps:
       - uses: actions/checkout@v4
 
@@ -82,7 +69,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ matrix.image }}
+          images: ghcr.io/italolelis/proton-mail-mcp
           flavor: |
             latest=auto
           tags: |
@@ -93,19 +80,19 @@ jobs:
             type=semver,pattern={{major}}
             type=sha
 
-      # No QEMU: the mail-mcp Dockerfile cross-compiles on the build platform and its
-      # final stage only copies, and the Bridge image is amd64 only.
+      # No QEMU: the Dockerfile cross-compiles on the build platform and its final stage
+      # only copies.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and push ${{ matrix.name }} image
+      - name: Build and push mail-mcp image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
-          platforms: ${{ matrix.platforms }}
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          cache-from: type=gha,scope=mail-mcp
+          cache-to: type=gha,mode=max,scope=mail-mcp
