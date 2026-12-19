@@ -7,6 +7,7 @@ package protonfake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -41,6 +42,8 @@ type Fake struct {
 	labelRequests int
 	// refresh makes the next EventsSince ask the client to reload everything.
 	refresh bool
+	// refuseLabels makes CreateLabel fail as Proton refusing the request would.
+	refuseLabels bool
 }
 
 type message struct {
@@ -121,6 +124,13 @@ func (f *Fake) HeldEvents() int {
 	defer f.mu.Unlock()
 	return f.heldEvents
 }
+
+// RefuseLabels makes every CreateLabel fail as a request Proton refuses would, such as one
+// over the account's label limit, until AllowLabels.
+func (f *Fake) RefuseLabels() { f.set(func() { f.refuseLabels = true }) }
+
+// AllowLabels ends RefuseLabels.
+func (f *Fake) AllowLabels() { f.set(func() { f.refuseLabels = false }) }
 
 // AddAddress adds an address to the account.
 func (f *Fake) AddAddress(email string) proton.Address {
@@ -278,6 +288,9 @@ func (f *Fake) CreateLabel(ctx context.Context, name string) (proton.Label, erro
 	defer f.mu.Unlock()
 	if err := f.check(ctx); err != nil {
 		return proton.Label{}, err
+	}
+	if f.refuseLabels {
+		return proton.Label{}, errors.New("protonfake: Proton refused to create the label")
 	}
 	for _, l := range f.labels {
 		if l.Kind == proton.KindLabel && l.Name == name {

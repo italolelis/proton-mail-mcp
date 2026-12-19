@@ -107,7 +107,7 @@ func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
 	return a, nil
 }
 
-// StartupTimeout bounds the startup work.
+// StartupTimeout bounds each startup step but the first index build.
 const StartupTimeout = 30 * time.Second
 
 // ErrAddressNotInAccount means an allowed address is not one of the Proton account's
@@ -115,17 +115,15 @@ const StartupTimeout = 30 * time.Second
 var ErrAddressNotInAccount = errors.New("allowed address is not an address of the Proton account")
 
 // Startup does the work the Mail server does once when it starts: it checks the allowed
-// addresses against the account's (ErrAddressNotInAccount), ensures the Triage labels exist
-// and builds the Thread index, then keeps the index current in the background. Until it
-// succeeds the server stays usable: mailbox_status reports why, and label_thread creates a
-// missing label on demand.
+// addresses against the account's (ErrAddressNotInAccount), builds the Thread index and keeps
+// it current in the background, then ensures the Triage labels exist. The index does not
+// depend on the labels: when Proton refuses to create one, reads still work and a later
+// attempt tries the labels again. Until it succeeds the server stays usable: mailbox_status
+// reports why, and label_thread creates a missing label on demand.
 func (a *App) Startup(ctx context.Context) error {
-	sctx, cancel := context.WithTimeout(ctx, StartupTimeout)
-	defer cancel()
-	if err := checkAddresses(sctx, a.account, a.cfg.AllowedAddresses); err != nil {
-		return err
-	}
-	if err := labels.EnsureTriage(sctx, a.account); err != nil {
+	if err := bounded(ctx, func(ctx context.Context) error {
+		return checkAddresses(ctx, a.account, a.cfg.AllowedAddresses)
+	}); err != nil {
 		return err
 	}
 	if !a.index.Built() {
@@ -139,7 +137,14 @@ func (a *App) Startup(ctx context.Context) error {
 		a.stopPoll = cancel
 		go a.index.Poll(pctx, threadindex.PollInterval)
 	})
-	return nil
+	return bounded(ctx, func(ctx context.Context) error { return labels.EnsureTriage(ctx, a.account) })
+}
+
+// bounded runs one step of the startup within StartupTimeout.
+func bounded(ctx context.Context, step func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, StartupTimeout)
+	defer cancel()
+	return step(ctx)
 }
 
 // checkAddresses fails with ErrAddressNotInAccount when an allowed address is not one of the

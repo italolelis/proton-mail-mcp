@@ -162,3 +162,35 @@ func TestProtonStatusRecoversWhenProtonReturns(t *testing.T) {
 		t.Errorf("after outage: access = %q, triage_labels = %v; want ok and all", st.Access, st.TriageLabels)
 	}
 }
+
+func TestProtonReadsWorkWhileStartupCannotCreateTheTriageLabels(t *testing.T) {
+	account := testkit.NewAccount()
+	account.AddMessage(proton.FullMessage{Message: proton.Message{
+		ConversationID: "conversation-hello", Subject: "Hello", From: address(t, "ann@sender.test"),
+		LabelIDs: []string{proton.InboxLabel, proton.AllMailLabel}, Unread: true,
+	}, MIMEType: "text/plain", Body: "Hi."})
+	account.RefuseLabels()
+	h := testkit.StartOn(t, account)
+
+	h.WaitStartupFailure(t)
+	if st := status(t, h); st.Access != "ok" || len(st.TriageLabels) != 0 {
+		t.Errorf("labels refused: access = %q, triage_labels = %v; want ok and none", st.Access, st.TriageLabels)
+	}
+	if got := readThread(t, h, "conversation-hello"); len(got.Messages) != 1 || got.Messages[0].Body != "Hi." {
+		t.Errorf("labels refused: read_thread = %+v, want the message", got)
+	}
+	cs := h.Connect(t)
+	res := h.Call(t, cs, "label_thread", map[string]any{"thread_id": "conversation-hello", "label": "Triage: FYI"})
+	if !res.IsError {
+		t.Error("labels refused: label_thread succeeded, want an error")
+	}
+
+	// Startup keeps trying, so the labels appear once Proton accepts them.
+	account.AllowLabels()
+	if err := h.WaitStartup(t); err != nil {
+		t.Fatalf("startup after Proton accepted labels: %v", err)
+	}
+	if st := status(t, h); !slices.Equal(st.TriageLabels, mailboxTriageLabels) {
+		t.Errorf("triage_labels = %v, want %v", st.TriageLabels, mailboxTriageLabels)
+	}
+}
