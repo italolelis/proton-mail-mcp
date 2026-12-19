@@ -18,6 +18,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/config"
 	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
@@ -29,9 +30,11 @@ type Deps struct {
 	Config config.Config
 	// Mailbox is the Bridge backend; nil on the Proton backend.
 	Mailbox *imapbridge.Client
-	Access  access.Checker
-	Audit   *audit.Logger
-	Quota   *quota.Limiter
+	// Index owns the Threads on the Proton backend; nil on the Bridge backend.
+	Index  *threadindex.Index
+	Access access.Checker
+	Audit  *audit.Logger
+	Quota  *quota.Limiter
 }
 
 // New builds the MCP server with every tool registered.
@@ -76,6 +79,7 @@ type toolset struct {
 // schema but refuses every call on that backend.
 var protonTools = map[string]bool{
 	"mailbox_status": true,
+	"list_threads":   true,
 }
 
 // addTool registers a typed tool and makes its name known to the audit log. On the Proton

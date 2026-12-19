@@ -31,6 +31,10 @@ type Fake struct {
 	messages  []*message
 	events    []event
 	nextID    int
+	// bodyFetches counts FetchMessage calls.
+	bodyFetches int
+	// refresh makes the next EventsSince ask the client to reload everything.
+	refresh bool
 }
 
 type message struct {
@@ -136,6 +140,49 @@ func (f *Fake) AddMessage(m proton.FullMessage) proton.Message {
 	return m.Message
 }
 
+// MarkRead marks message id read, as the owner reading it in Proton Mail would, and records
+// the event.
+func (f *Fake) MarkRead(id string) {
+	f.change(id, func(m *message) { m.Unread = false })
+}
+
+// Move moves message id to the location labelID (Inbox, Archive, Trash, Spam or a folder),
+// as the owner would, and records the event. Its labels stay.
+func (f *Fake) Move(id, labelID string) {
+	f.change(id, func(m *message) {
+		locations := []string{proton.InboxLabel, proton.ArchiveLabel, proton.TrashLabel, proton.SpamLabel}
+		m.LabelIDs = slices.DeleteFunc(m.LabelIDs, func(l string) bool {
+			return slices.Contains(locations, l) || f.kind(l) == proton.KindFolder
+		})
+		m.LabelIDs = append(m.LabelIDs, labelID)
+	})
+}
+
+// Label adds the label labelID to message id, as the owner would, and records the event.
+func (f *Fake) Label(id, labelID string) {
+	f.change(id, func(m *message) {
+		if !slices.Contains(m.LabelIDs, labelID) {
+			m.LabelIDs = append(m.LabelIDs, labelID)
+		}
+	})
+}
+
+// Delete deletes message id for good, as the owner emptying Trash would, and records the
+// event.
+func (f *Fake) Delete(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.messages = slices.DeleteFunc(f.messages, func(m *message) bool { return m.ID == id })
+	f.events = append(f.events, event{
+		id:      strconv.Itoa(len(f.events) + 1),
+		message: &proton.MessageChange{Kind: proton.Deleted, ID: id},
+	})
+}
+
+// RequireRefresh makes the next EventsSince skip every pending event and ask the client to
+// reload everything instead, as Proton does when a client is too far behind.
+func (f *Fake) RequireRefresh() { f.set(func() { f.refresh = true }) }
+
 // DraftParent returns the parent message and action draft id was created with.
 func (f *Fake) DraftParent(id string) (string, proton.DraftAction, bool) {
 	f.mu.Lock()
@@ -210,7 +257,9 @@ func (f *Fake) MessagePage(ctx context.Context, page, size int) ([]proton.Messag
 
 // Message implements proton.Account.
 func (f *Fake) Message(ctx context.Context, id string) (proton.Message, error) {
-	m, err := f.FetchMessage(ctx, id)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, err := f.get(ctx, id)
 	return m.Message, err
 }
 
@@ -218,6 +267,18 @@ func (f *Fake) Message(ctx context.Context, id string) (proton.Message, error) {
 func (f *Fake) FetchMessage(ctx context.Context, id string) (proton.FullMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.bodyFetches++
+	return f.get(ctx, id)
+}
+
+// BodyFetches is how many times a message body was fetched.
+func (f *Fake) BodyFetches() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bodyFetches
+}
+
+func (f *Fake) get(ctx context.Context, id string) (proton.FullMessage, error) {
 	if err := f.check(ctx); err != nil {
 		return proton.FullMessage{}, err
 	}
@@ -248,6 +309,10 @@ func (f *Fake) EventsSince(ctx context.Context, since string) (proton.Events, er
 	from, err := strconv.Atoi(since)
 	if err != nil || from < 0 || from > len(f.events) {
 		return proton.Events{}, fmt.Errorf("protonfake: unknown event ID %q", since)
+	}
+	if f.refresh {
+		f.refresh = false
+		return proton.Events{Next: strconv.Itoa(len(f.events)), Refresh: true}, nil
 	}
 	to := min(from+eventBatch, len(f.events))
 	out := proton.Events{Next: strconv.Itoa(to), More: to < len(f.events)}
@@ -369,6 +434,29 @@ func (f *Fake) messageEvent(kind proton.ChangeKind, m proton.Message) {
 		id:      strconv.Itoa(len(f.events) + 1),
 		message: &proton.MessageChange{Kind: kind, ID: m.ID, Message: m},
 	})
+}
+
+// change applies do to message id and records the event. It panics on an unknown message:
+// that is a broken test.
+func (f *Fake) change(id string, do func(*message)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.find(id)
+	if m == nil {
+		panic("protonfake: no message " + id)
+	}
+	do(m)
+	f.messageEvent(proton.Updated, m.Message)
+}
+
+// kind is the kind of label id; 0 if there is none. f.mu is held.
+func (f *Fake) kind(id string) proton.LabelKind {
+	for _, l := range f.labels {
+		if l.ID == id {
+			return l.Kind
+		}
+	}
+	return 0
 }
 
 func (f *Fake) find(id string) *message {

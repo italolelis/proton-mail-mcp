@@ -53,11 +53,11 @@ type readThreadOut struct {
 
 // msg is a test message; raw renders it as RFC 5322 with CRLF line endings.
 type msg struct {
-	id, from, to, subject, date string
-	inReplyTo, references       string
-	internalID                  string
-	contentType                 string
-	body                        string
+	id, from, to, cc, subject, date string
+	inReplyTo, references           string
+	internalID                      string
+	contentType                     string
+	body                            string
 }
 
 var base = time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
@@ -72,6 +72,7 @@ func (m msg) raw() string {
 	w("Message-ID", m.id)
 	w("From", m.from)
 	w("To", m.to)
+	w("Cc", m.cc)
 	w("Subject", m.subject)
 	w("Date", m.date)
 	w("In-Reply-To", m.inReplyTo)
@@ -146,72 +147,75 @@ func TestListedThreadCanBeReadInAnotherSession(t *testing.T) {
 	}
 }
 
-// seedExchange stores a three-message exchange: a received original (also labeled and copied
-// to a folder, as Bridge shows one message in several mailboxes), the owner's reply in Sent,
-// and a received answer. It also stores an unrelated message. It returns the UID of the
-// unread answer in INBOX.
-func seedExchange(t *testing.T, h *testkit.Harness) imap.UID {
+// seedExchange stores a three-message exchange: a received original (also labeled "Triage:
+// Reply", and on Bridge copied to a folder, as Bridge shows one message in several mailboxes),
+// the owner's reply in Sent, and a received answer. It also stores an unrelated message. It
+// returns the unread answer.
+func seedExchange(t *testing.T, h *testkit.Harness) delivered {
 	t.Helper()
-	h.IMAP.CreateMailbox("Labels/Triage: Reply")
-	h.IMAP.CreateMailbox("Folders/Work")
-	original := msg{
+	addLabel(t, h, "Triage: Reply")
+	if h.IMAP != nil {
+		h.IMAP.CreateMailbox("Folders/Work")
+	}
+	deliver(t, h, msg{
 		id: "<plan-1@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
 		subject: "Project plan", date: rfcDate(1), internalID: "pm-original",
 		references: "<pm-original@protonmail.internalid>", body: "Can you review the plan?\n",
-	}.raw()
-	h.IMAP.Append("INBOX", original, seen(), day(1))
-	h.IMAP.Append("Labels/Triage: Reply", original, seen(), day(1))
-	h.IMAP.Append("Folders/Work", original, seen(), day(1))
-	h.IMAP.Append("Sent", msg{
+	}, delivery{at: day(1), labels: []string{"Triage: Reply"}, folders: []string{"Work"}})
+	deliver(t, h, msg{
 		id: "<reply-2@example.test>", from: testkit.PrimaryAddress, to: "ann@sender.test",
 		subject: "Re: Project plan", date: rfcDate(2), internalID: "pm-reply",
 		inReplyTo: "<plan-1@sender.test>", references: "<plan-1@sender.test> <pm-reply@protonmail.internalid>",
 		body: "Looks good, one question.\n",
-	}.raw(), seen(), day(2))
-	answer := h.IMAP.Append("INBOX", msg{
+	}, delivery{sent: true, at: day(2)})
+	answer := deliver(t, h, msg{
 		id: "<answer-3@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
 		subject: "Re: Project plan", date: rfcDate(3), internalID: "pm-answer",
 		inReplyTo: "<reply-2@example.test>", references: "<plan-1@sender.test> <reply-2@example.test>",
 		body: "Answered inline.\n",
-	}.raw(), nil, day(3))
-	h.IMAP.Append("INBOX", msg{
+	}, delivery{unread: true, at: day(3)})
+	deliver(t, h, msg{
 		id: "<other-1@elsewhere.test>", from: "bob@elsewhere.test", to: testkit.PrimaryAddress,
 		subject: "Unrelated", date: rfcDate(0), body: "Something else.\n",
-	}.raw(), seen(), day(0))
+	}, delivery{at: day(0)})
 	return answer
 }
 
 func TestThreadSpansReceivedAndSentWithoutDuplicateCopies(t *testing.T) {
-	h := testkit.Start(t)
-	seedExchange(t, h)
+	onEachBackend(t, func(t *testing.T, b backend, h *testkit.Harness) {
+		seedExchange(t, h)
 
-	list := listThreads(t, h, map[string]any{"limit": 10})
-	if len(list.Threads) != 2 {
-		t.Fatalf("%d threads, want 2: %+v", len(list.Threads), list.Threads)
-	}
-	plan := list.Threads[0]
-	if plan.Subject != "Project plan" || plan.MessageCount != 3 || !plan.LastDate.Equal(day(3)) {
-		t.Errorf("newest thread = %+v, want Project plan with 3 messages", plan)
-	}
-	if list.Threads[1].Subject != "Unrelated" || list.Threads[1].MessageCount != 1 {
-		t.Errorf("second thread = %+v", list.Threads[1])
-	}
+		list := listThreads(t, h, map[string]any{"limit": 10})
+		if len(list.Threads) != 2 {
+			t.Fatalf("%d threads, want 2: %+v", len(list.Threads), list.Threads)
+		}
+		plan := list.Threads[0]
+		if plan.Subject != "Project plan" || plan.MessageCount != 3 || !plan.LastDate.Equal(day(3)) {
+			t.Errorf("newest thread = %+v, want Project plan with 3 messages", plan)
+		}
+		if list.Threads[1].Subject != "Unrelated" || list.Threads[1].MessageCount != 1 {
+			t.Errorf("second thread = %+v", list.Threads[1])
+		}
 
-	got := readThread(t, h, plan.ThreadID)
-	var dirs, ids []string
-	for _, m := range got.Messages {
-		dirs = append(dirs, m.Direction)
-		ids = append(ids, m.MessageID)
-	}
-	if want := "plan-1@sender.test reply-2@example.test answer-3@sender.test"; strings.Join(ids, " ") != want {
-		t.Errorf("message ids = %v, want %s (oldest first, each once)", ids, want)
-	}
-	if want := "received sent received"; strings.Join(dirs, " ") != want {
-		t.Errorf("directions = %v, want %s", dirs, want)
-	}
-	if got.Subject != "Project plan" {
-		t.Errorf("subject = %q", got.Subject)
-	}
+		if !b.reads {
+			return
+		}
+		got := readThread(t, h, plan.ThreadID)
+		var dirs, ids []string
+		for _, m := range got.Messages {
+			dirs = append(dirs, m.Direction)
+			ids = append(ids, m.MessageID)
+		}
+		if want := "plan-1@sender.test reply-2@example.test answer-3@sender.test"; strings.Join(ids, " ") != want {
+			t.Errorf("message ids = %v, want %s (oldest first, each once)", ids, want)
+		}
+		if want := "received sent received"; strings.Join(dirs, " ") != want {
+			t.Errorf("directions = %v, want %s", dirs, want)
+		}
+		if got.Subject != "Project plan" {
+			t.Errorf("subject = %q", got.Subject)
+		}
+	})
 }
 
 func TestThreadWhoseRootIsMissingIsStillFound(t *testing.T) {
@@ -249,7 +253,7 @@ func TestReadingAThreadKeepsUnreadMailUnread(t *testing.T) {
 	if !last.Unread || got.Messages[0].Unread {
 		t.Errorf("unread flags = %v/%v, want only the last message unread", got.Messages[0].Unread, last.Unread)
 	}
-	if h.IMAP.Seen("INBOX", answer) {
+	if !stillUnread(t, h, answer) {
 		t.Error("read_thread marked the unread message as read")
 	}
 }
@@ -409,25 +413,26 @@ func TestAttachmentsPastTheReadCapAreSignalled(t *testing.T) {
 }
 
 func TestListThreadsHonoursTheLimit(t *testing.T) {
-	h := testkit.Start(t)
-	for i, subj := range []string{"First", "Second", "Third"} {
-		h.IMAP.Append("INBOX", msg{
-			id: fmt.Sprintf("<lim-%d@sender.test>", i), from: "ann@sender.test", to: testkit.PrimaryAddress,
-			subject: subj, date: rfcDate(i), body: "x\n",
-		}.raw(), seen(), day(i))
-	}
-
-	list := listThreads(t, h, map[string]any{"limit": 2})
-	if len(list.Threads) != 2 || list.Threads[0].Subject != "Third" || list.Threads[1].Subject != "Second" {
-		t.Errorf("threads = %+v, want the 2 most recent", list.Threads)
-	}
-
-	cs := h.Connect(t)
-	for _, bad := range []int{-1, 101} {
-		if res := h.Call(t, cs, "list_threads", map[string]any{"limit": bad}); !res.IsError {
-			t.Errorf("limit %d accepted", bad)
+	onEachBackend(t, func(t *testing.T, _ backend, h *testkit.Harness) {
+		for i, subj := range []string{"First", "Second", "Third"} {
+			deliver(t, h, msg{
+				id: fmt.Sprintf("<lim-%d@sender.test>", i), from: "ann@sender.test", to: testkit.PrimaryAddress,
+				subject: subj, date: rfcDate(i), body: "x\n",
+			}, delivery{at: day(i)})
 		}
-	}
+
+		list := listThreads(t, h, map[string]any{"limit": 2})
+		if len(list.Threads) != 2 || list.Threads[0].Subject != "Third" || list.Threads[1].Subject != "Second" {
+			t.Errorf("threads = %+v, want the 2 most recent", list.Threads)
+		}
+
+		cs := h.Connect(t)
+		for _, bad := range []int{-1, 101} {
+			if res := h.Call(t, cs, "list_threads", map[string]any{"limit": bad}); !res.IsError {
+				t.Errorf("limit %d accepted", bad)
+			}
+		}
+	})
 }
 
 func TestReadThreadRejectsUnknownAndMalformedIDs(t *testing.T) {
