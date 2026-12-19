@@ -104,7 +104,7 @@ Sign-in, once, and again whenever Bridge is signed out:
 |---|---|---|
 | `MAIL_MCP_TOKEN` or `MAIL_MCP_TOKEN_FILE` | required | Bearer token MCP clients must present. |
 | `MAIL_MCP_LISTEN` | `127.0.0.1:8080` | HTTP listen address for `/mcp` and `/healthz`. |
-| `MAIL_MCP_BACKEND` | `bridge` | How the server reaches the mailbox: `bridge` (Bridge IMAP) or `proton` (the Proton API, ADR-0002). `proton` is under construction: it needs a session stored by the sign-in command, and not every tool works on it yet. The `MAIL_MCP_BRIDGE_*` settings apply to `bridge` only. |
+| `MAIL_MCP_BACKEND` | `bridge` | How the server reaches the mailbox: `bridge` (Bridge IMAP) or `proton` (the Proton API, ADR-0002). `proton` is under construction: it needs a session stored by the sign-in command. The `MAIL_MCP_BRIDGE_*` and `MAIL_MCP_DRAFT_REPLACEMENT` settings apply to `bridge` only; on `proton`, `update_draft` changes a draft in place and nothing moves to Trash. |
 | `MAIL_MCP_SESSION_KEY_FILE` | required for `proton` | File with 32 random bytes, raw or base64 (`openssl rand -base64 32`), that seals the stored Proton session. Mount it from a secret: it must not be inside `MAIL_MCP_DATA_DIR`, so the data volume alone cannot open the session. |
 | `MAIL_MCP_DATA_DIR` | required for `proton` | Existing directory on the data volume. The sealed Proton session is stored there as `proton-session` and rewritten on every refresh. Without a usable session the server runs and reports `sign_in_needed`; it never logs in by itself. |
 | `MAIL_MCP_BRIDGE_ADDR` | `127.0.0.1:1143` | Bridge IMAP address. Must be a loopback IP. |
@@ -116,7 +116,7 @@ Sign-in, once, and again whenever Bridge is signed out:
 | `MAIL_MCP_ALLOWED_ADDRESSES` | primary only | Comma-separated other owner addresses drafts may use. |
 | `MAIL_MCP_DRAFT_WRITES_PER_HOUR` | `10` | Hourly budget of draft creations and replacements. |
 | `MAIL_MCP_LABEL_APPLICATIONS_PER_HOUR` | `100` | Hourly budget of Thread label applications. |
-| `MAIL_MCP_DRAFT_REPLACEMENT` | `disabled` | `enabled` turns on `update_draft`. Leave it disabled until the integration suite has shown, against your Bridge, that Server drafts keep their marker through a save and a restart (see "Replacing Server drafts"). While disabled, `update_draft` stays listed but refuses every call. |
+| `MAIL_MCP_DRAFT_REPLACEMENT` | `disabled` | `enabled` turns on `update_draft`. Leave it disabled until the integration suite has shown, against your Bridge, that Server drafts keep their marker through a save and a restart (see "Replacing Server drafts"). While disabled, `update_draft` stays listed but refuses every call. Bridge backend only. |
 | `MAIL_MCP_DRAFT_SECRET` or `MAIL_MCP_DRAFT_SECRET_FILE` | required | At least 32 characters. Signs the Message-ID of every Server draft so the server can prove, after a restart, which drafts it made. Keep it stable: a new secret orphans earlier Server drafts. |
 
 `mail-mcp` writes one JSON audit record per tool call to stdout (tool, Thread ID when there is one, outcome,

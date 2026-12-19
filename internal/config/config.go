@@ -24,8 +24,9 @@ type Config struct {
 	// DraftSecret keys the HMAC in Server draft markers. It must stay the same across
 	// restarts, or the server stops recognising the drafts it made.
 	DraftSecret string
-	// DraftReplacement enables update_draft. It stays off until the operator has verified,
-	// with the integration suite, that Server drafts survive Bridge's round trip.
+	// DraftReplacement enables update_draft on the Bridge backend. It stays off until the
+	// operator has verified, with the integration suite, that Server drafts survive Bridge's
+	// round trip. The Proton backend updates drafts in place and ignores it.
 	DraftReplacement bool
 	// Backend is how the Mail server reaches the mailbox. The zero value is BackendBridge.
 	Backend Backend
