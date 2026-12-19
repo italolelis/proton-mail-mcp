@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/italolelis/proton-mail-mcp/internal/sanitize"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
@@ -115,12 +116,7 @@ func (ids Identities) clean(list []mail.Address, exclude []*mail.Address) []*mai
 
 // replySubject is the parent's subject as one line with exactly one "Re: " prefix.
 func replySubject(parent string) string {
-	s := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if r < ' ' || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, parent)), " ")
+	s := sanitize.OneLine(parent)
 	for {
 		rest, ok := cutReplyPrefix(s)
 		if !ok {

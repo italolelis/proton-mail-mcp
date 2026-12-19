@@ -100,3 +100,18 @@ func capRunes(s string, n int) (string, bool) {
 	r := []rune(s)
 	return string(r[:n]), true
 }
+
+// IsControl reports whether r is a control character that has no place in one line of text:
+// a C0 control character or DEL.
+func IsControl(r rune) bool { return r < ' ' || r == 0x7f }
+
+// OneLine makes untrusted text one line: control characters become spaces, and runs of white
+// space one space, with none at either end.
+func OneLine(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+}

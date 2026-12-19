@@ -234,13 +234,7 @@ func addressList(list []mail.Address) []string {
 
 // untrustedLine strips control characters from an untrusted header value and bounds its length.
 func untrustedLine(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r < ' ' || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
+	s = sanitize.OneLine(s)
 	if r := []rune(s); len(r) > 998 {
 		s = string(r[:998])
 	}
