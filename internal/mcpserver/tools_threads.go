@@ -12,6 +12,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
 	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
 	"github.com/italolelis/proton-mail-mcp/internal/sanitize"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
@@ -113,11 +114,22 @@ func registerThreads(ts *toolset) {
 		if err != nil {
 			return nil, listThreadsOut{}, toolError(ctx, audit.InvalidInput, err.Error())
 		}
+		out := listThreadsOut{Threads: []threadSummaryOut{}, Note: threadUntrustedNote}
+		if ts.deps.Index != nil {
+			// The index's Filter has the same fields and meaning as the Bridge one.
+			list, err := ts.deps.Index.List(ctx, threadindex.Filter(filter), limit)
+			if err != nil {
+				return nil, listThreadsOut{}, mailboxError(ctx, err)
+			}
+			for _, t := range list {
+				out.Threads = append(out.Threads, indexSummary(t))
+			}
+			return nil, out, nil
+		}
 		list, err := svc.Search(ctx, filter, limit)
 		if err != nil {
 			return nil, listThreadsOut{}, mailboxError(ctx, err)
 		}
-		out := listThreadsOut{Threads: []threadSummaryOut{}, Note: threadUntrustedNote}
 		for _, t := range list {
 			out.Threads = append(out.Threads, threadSummaryOut{
 				ThreadID:     t.ID,
@@ -214,6 +226,27 @@ func threadParticipants(t threads.Thread) []string {
 		}
 	}
 	return out
+}
+
+// indexSummary describes a Thread of the Proton backend's index.
+func indexSummary(t threadindex.Thread) threadSummaryOut {
+	participants := []string{}
+	seen := map[string]bool{}
+	for _, m := range t.Messages {
+		a := strings.ToLower(untrustedLine(m.From.Address))
+		if a != "" && !seen[a] {
+			seen[a] = true
+			participants = append(participants, a)
+		}
+	}
+	return threadSummaryOut{
+		ThreadID:     t.ID,
+		Subject:      untrustedLine(t.Subject()),
+		Participants: participants,
+		MessageCount: len(t.Messages),
+		Unread:       t.Unread(),
+		LastDate:     t.Last().Time.UTC(),
+	}
 }
 
 func addressList(list []*mail.Address) []string {

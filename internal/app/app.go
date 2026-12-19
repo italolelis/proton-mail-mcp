@@ -15,6 +15,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/italolelis/proton-mail-mcp/internal/access"
@@ -42,6 +43,10 @@ type App struct {
 	// account and index are the Proton backend; nil on the Bridge backend.
 	account proton.Account
 	index   *threadindex.Index
+	// pollOnce starts the index's background poll once the first build completes, or
+	// never once Close has run; stopPoll ends the poll.
+	pollOnce sync.Once
+	stopPoll context.CancelFunc
 }
 
 // Option adjusts how New wires the Mail server.
@@ -91,6 +96,7 @@ func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
 			})
 		}
 		a.account, a.index = o.account, threadindex.New(o.account)
+		deps.Index = a.index
 		deps.Access = access.NewProton(a.account, a.index.Built)
 	} else {
 		tlsConfig, err := bridgeTLS(cfg.Bridge)
@@ -144,11 +150,18 @@ func (a *App) startupProton(ctx context.Context) error {
 	if err := labels.EnsureTriageProton(sctx, a.account); err != nil {
 		return err
 	}
-	if a.index.Built() {
-		return nil
+	if !a.index.Built() {
+		// The first build reads the whole mailbox's metadata, so it is bounded by ctx only.
+		if err := a.index.Build(ctx); err != nil {
+			return err
+		}
 	}
-	// The first build reads the whole mailbox's metadata, so it is bounded by ctx only.
-	return a.index.Build(ctx)
+	a.pollOnce.Do(func() {
+		pctx, cancel := context.WithCancel(context.Background())
+		a.stopPoll = cancel
+		go a.index.Poll(pctx, threadindex.PollInterval)
+	})
+	return nil
 }
 
 // checkAddresses fails with ErrAddressNotInAccount when an allowed address is not one of the
@@ -196,6 +209,10 @@ func (a *App) StartupRetrying(ctx context.Context, retry time.Duration, onErr fu
 
 // Close releases the Bridge connection or the Proton adapter's connections.
 func (a *App) Close() error {
+	a.pollOnce.Do(func() {}) // no poll starts after Close
+	if a.stopPoll != nil {
+		a.stopPoll()
+	}
 	if c, ok := a.account.(interface{ Close() }); ok {
 		c.Close()
 	}
