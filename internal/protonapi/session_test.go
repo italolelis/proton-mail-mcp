@@ -39,9 +39,12 @@ func TestEveryRefreshRewritesTheStoredSessionSoARestartRestoresIt(t *testing.T) 
 		t.Error("restoring did not rewrite the stored refresh token")
 	}
 
-	// The access token expires; the adapter refreshes on its own.
-	s.SetAuthLife(time.Millisecond)
-	time.Sleep(5 * time.Millisecond)
+	// The access token expires; the adapter refreshes on its own. The fake server judges a
+	// token's age against the auth life current at each request, so the life must outlast
+	// the refresh and retry (slow under -race) while still being shorter than the old
+	// token's age.
+	time.Sleep(3 * time.Second)
+	s.SetAuthLife(2 * time.Second)
 	if _, err := a.Addresses(ctx); err != nil {
 		t.Fatalf("addresses after expiry: %v", err)
 	}
