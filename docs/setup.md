@@ -104,6 +104,7 @@ Sign-in, once, and again whenever Bridge is signed out:
 |---|---|---|
 | `MAIL_MCP_TOKEN` or `MAIL_MCP_TOKEN_FILE` | required | Bearer token MCP clients must present. |
 | `MAIL_MCP_LISTEN` | `127.0.0.1:8080` | HTTP listen address for `/mcp` and `/healthz`. |
+| `MAIL_MCP_BACKEND` | `bridge` | How the server reaches the mailbox: `bridge` (Bridge IMAP) or `proton` (the Proton API, ADR-0002). `proton` is under construction and this build refuses to start with it; the `MAIL_MCP_BRIDGE_*` settings apply to `bridge` only. |
 | `MAIL_MCP_BRIDGE_ADDR` | `127.0.0.1:1143` | Bridge IMAP address. Must be a loopback IP. |
 | `MAIL_MCP_BRIDGE_USERNAME` | required | Username of the Bridge IMAP credentials. |
 | `MAIL_MCP_BRIDGE_PASSWORD` or `MAIL_MCP_BRIDGE_PASSWORD_FILE` | required | Password of the Bridge IMAP credentials. |

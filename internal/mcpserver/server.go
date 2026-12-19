@@ -26,9 +26,10 @@ const Version = "0.1.0"
 
 // Deps are what tools need.
 type Deps struct {
-	Config  config.Config
+	Config config.Config
+	// Mailbox is the Bridge backend; nil on the Proton backend.
 	Mailbox *imapbridge.Client
-	Access  *access.Assessor
+	Access  access.Checker
 	Audit   *audit.Logger
 	Quota   *quota.Limiter
 }
@@ -70,9 +71,24 @@ type toolset struct {
 	names   map[string]bool
 }
 
-// addTool registers a typed tool and makes its name known to the audit log.
+// protonTools are the tools that work on the Proton backend. Each ticket of spec #14 adds its
+// tool here once its Proton implementation lands; until then the tool stays listed with its
+// schema but refuses every call on that backend.
+var protonTools = map[string]bool{
+	"mailbox_status": true,
+}
+
+// addTool registers a typed tool and makes its name known to the audit log. On the Proton
+// backend a tool not in protonTools refuses every call instead of running h.
 func addTool[In, Out any](ts *toolset, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
 	ts.names[tool.Name] = true
+	if ts.deps.Config.Proton() && !protonTools[tool.Name] {
+		msg := tool.Name + " is not yet available on the Proton backend"
+		h = func(ctx context.Context, _ *mcp.CallToolRequest, _ In) (*mcp.CallToolResult, Out, error) {
+			var zero Out
+			return nil, zero, toolError(ctx, audit.NotAvailable, msg)
+		}
+	}
 	mcp.AddTool(ts.srv, tool, h)
 }
 

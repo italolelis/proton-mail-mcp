@@ -1,5 +1,6 @@
-// Package app wires the Mail server from its configuration: the Bridge IMAP client, the
-// access assessment, the audit log, the write limiter, and the HTTP routes /mcp and /healthz.
+// Package app wires the Mail server from its configuration: the mailbox backend (Bridge IMAP,
+// or a Proton account and its Thread index), the access assessment, the audit log, the write
+// limiter, and the HTTP routes /mcp and /healthz.
 package app
 
 import (
@@ -12,6 +13,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/italolelis/proton-mail-mcp/internal/access"
@@ -20,7 +23,9 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/imapbridge"
 	"github.com/italolelis/proton-mail-mcp/internal/labels"
 	"github.com/italolelis/proton-mail-mcp/internal/mcpserver"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
 // HealthTimeout bounds one /healthz check.
@@ -30,45 +35,119 @@ const HealthTimeout = 5 * time.Second
 type App struct {
 	// Handler serves /mcp and /healthz.
 	Handler http.Handler
+	cfg     config.Config
+	// mailbox is the Bridge backend; nil on the Proton backend.
 	mailbox *imapbridge.Client
+	// account and index are the Proton backend; nil on the Bridge backend.
+	account proton.Account
+	index   *threadindex.Index
 }
 
+// Option adjusts how New wires the Mail server.
+type Option func(*options)
+
+type options struct {
+	account proton.Account
+}
+
+// WithProtonAccount is the Proton account the Proton backend uses.
+func WithProtonAccount(a proton.Account) Option {
+	return func(o *options) { o.account = a }
+}
+
+// ErrNoProtonAccount means the Proton backend was chosen without a Proton account to use.
+var ErrNoProtonAccount = errors.New("the Proton backend is not available yet: this build has no Proton account adapter")
+
 // New wires the Mail server. Audit records go to auditOut, one JSON object per line.
-func New(cfg config.Config, auditOut io.Writer) (*App, error) {
-	tlsConfig, err := bridgeTLS(cfg.Bridge)
-	if err != nil {
-		return nil, err
+func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
 	}
-	mb := imapbridge.New(imapbridge.Options{
-		Addr:      cfg.Bridge.Addr,
-		Username:  cfg.Bridge.Username,
-		Password:  cfg.Bridge.Password,
-		TLSConfig: tlsConfig,
-		Timeout:   cfg.Bridge.Timeout,
-	})
+	a := &App{cfg: cfg}
 	deps := mcpserver.Deps{
-		Config:  cfg,
-		Mailbox: mb,
-		Access:  access.New(mb),
-		Audit:   audit.New(auditOut, []byte(cfg.DraftSecret)),
-		Quota:   quota.New(time.Now),
+		Config: cfg,
+		Audit:  audit.New(auditOut, []byte(cfg.DraftSecret)),
+		Quota:  quota.New(time.Now),
+	}
+	if cfg.Proton() {
+		if o.account == nil {
+			return nil, ErrNoProtonAccount
+		}
+		a.account, a.index = o.account, threadindex.New(o.account)
+		deps.Access = access.NewProton(a.account, a.index.Built)
+	} else {
+		tlsConfig, err := bridgeTLS(cfg.Bridge)
+		if err != nil {
+			return nil, err
+		}
+		a.mailbox = imapbridge.New(imapbridge.Options{
+			Addr:      cfg.Bridge.Addr,
+			Username:  cfg.Bridge.Username,
+			Password:  cfg.Bridge.Password,
+			TLSConfig: tlsConfig,
+			Timeout:   cfg.Bridge.Timeout,
+		})
+		deps.Mailbox = a.mailbox
+		deps.Access = access.New(a.mailbox)
 	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpserver.Handler(deps))
 	mux.Handle("GET /healthz", healthz(deps.Access))
-	return &App{Handler: mux, mailbox: mb}, nil
+	a.Handler = mux
+	return a, nil
 }
 
 // StartupTimeout bounds the startup work.
 const StartupTimeout = 30 * time.Second
 
-// Startup does the work the Mail server does once when it starts: it ensures the Triage labels
-// exist. An error leaves the server usable; label_thread creates a missing label on demand.
+// Startup does the work the Mail server does once when it starts. On the Bridge backend it
+// ensures the Triage labels exist; an error leaves the server usable, since label_thread
+// creates a missing label on demand. On the Proton backend it also checks the allowed
+// addresses against the account's (ErrAddressNotInAccount) and builds the Thread index.
 func (a *App) Startup(ctx context.Context) error {
+	if a.account != nil {
+		return a.startupProton(ctx)
+	}
 	ctx, cancel := context.WithTimeout(ctx, StartupTimeout)
 	defer cancel()
 	return labels.EnsureTriage(ctx, a.mailbox)
+}
+
+// ErrAddressNotInAccount means an allowed address is not one of the Proton account's
+// addresses. Retrying cannot fix it: the operator must correct the configuration.
+var ErrAddressNotInAccount = errors.New("allowed address is not an address of the Proton account")
+
+func (a *App) startupProton(ctx context.Context) error {
+	sctx, cancel := context.WithTimeout(ctx, StartupTimeout)
+	defer cancel()
+	if err := checkAddresses(sctx, a.account, a.cfg.AllowedAddresses); err != nil {
+		return err
+	}
+	if err := labels.EnsureTriageProton(sctx, a.account); err != nil {
+		return err
+	}
+	if a.index.Built() {
+		return nil
+	}
+	// The first build reads the whole mailbox's metadata, so it is bounded by ctx only.
+	return a.index.Build(ctx)
+}
+
+// checkAddresses fails with ErrAddressNotInAccount when an allowed address is not one of the
+// account's. Account addresses the configuration does not list are ignored.
+func checkAddresses(ctx context.Context, account proton.Account, allowed []string) error {
+	have, err := account.Addresses(ctx)
+	if err != nil {
+		return err
+	}
+	for _, want := range allowed {
+		if !slices.ContainsFunc(have, func(a proton.Address) bool { return strings.EqualFold(a.Email, want) }) {
+			return fmt.Errorf("%w: %s", ErrAddressNotInAccount, want)
+		}
+	}
+	return nil
 }
 
 // MaxStartupRetry caps the wait between StartupRetrying attempts.
@@ -76,14 +155,15 @@ const MaxStartupRetry = 30 * time.Second
 
 // StartupRetrying runs Startup until it succeeds or ctx ends, calling onErr after each failed
 // attempt. Waits start at retry and double up to MaxStartupRetry. In a pod, Bridge opens its
-// IMAP port some seconds after the Mail server starts, so one attempt at startup would miss it
-// and leave the Triage labels uncreated until the first label_thread. It returns nil on
-// success and ctx's error otherwise.
+// IMAP port some seconds after the Mail server starts, and Proton may be briefly unreachable,
+// so one attempt at startup would miss it and leave the Triage labels uncreated. It returns
+// nil on success, ErrAddressNotInAccount at once since no retry can fix it, and ctx's error
+// otherwise.
 func (a *App) StartupRetrying(ctx context.Context, retry time.Duration, onErr func(error)) error {
 	for {
 		err := a.Startup(ctx)
-		if err == nil {
-			return nil
+		if err == nil || errors.Is(err, ErrAddressNotInAccount) {
+			return err
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -99,10 +179,15 @@ func (a *App) StartupRetrying(ctx context.Context, retry time.Duration, onErr fu
 }
 
 // Close releases the Bridge connection.
-func (a *App) Close() error { return a.mailbox.Close() }
+func (a *App) Close() error {
+	if a.mailbox == nil {
+		return nil
+	}
+	return a.mailbox.Close()
+}
 
 // healthz reports the mailbox-access state only: never addresses, labels or errors.
-func healthz(a *access.Assessor) http.Handler {
+func healthz(a access.Checker) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), HealthTimeout)
 		defer cancel()

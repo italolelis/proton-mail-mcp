@@ -1,5 +1,6 @@
 // Command mail-mcp is the Mail server: bearer-authenticated MCP over streamable HTTP at /mcp,
-// backed by Proton Mail Bridge IMAP on loopback, with /healthz for monitoring.
+// backed by Proton Mail Bridge IMAP on loopback (or, with MAIL_MCP_BACKEND=proton, the Proton
+// API), with /healthz for monitoring.
 //
 // Configuration comes from MAIL_MCP_* environment variables (see docs/setup.md). Audit records
 // go to stdout as JSON lines; operational logs go to stderr.
@@ -45,18 +46,23 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Bridge may still be starting, so keep trying in the background while the server serves;
-	// label_thread creates a missing label on demand meanwhile.
+	// Bridge or Proton may not be reachable yet, so keep trying in the background while the
+	// server serves; label_thread creates a missing label on demand meanwhile. A startup
+	// error no retry can fix, such as an allowed address the Proton account lacks, stops
+	// the server.
+	errc := make(chan error, 2)
 	go func() {
 		err := a.StartupRetrying(ctx, time.Second, func(err error) {
-			log.Warn("could not ensure Triage labels at startup, retrying", "error", err)
+			log.Warn("startup failed, retrying", "error", err)
 		})
-		if err == nil {
-			log.Info("Triage labels ensured")
+		switch {
+		case err == nil:
+			log.Info("startup complete")
+		case ctx.Err() == nil:
+			errc <- err
 		}
 	}()
 
-	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("mail-mcp listening", "addr", cfg.Listen)
 

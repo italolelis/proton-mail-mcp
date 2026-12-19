@@ -8,11 +8,11 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/app"
 )
 
-// RunStartup starts another Mail server process against the harness's IMAP fake, as a
-// restart would, runs its startup work and stops it again. It returns the startup error.
+// RunStartup starts another Mail server process against the harness's IMAP fake or Proton
+// account, as a restart would, runs its startup work and stops it again. It returns the startup error.
 func (h *Harness) RunStartup(t testing.TB) error {
 	t.Helper()
-	a, err := app.New(h.Config, h.audit)
+	a, err := app.New(h.Config, h.audit, h.appOpts...)
 	if err != nil {
 		t.Fatalf("testkit: app.New: %v", err)
 	}
@@ -25,7 +25,7 @@ func (h *Harness) RunStartup(t testing.TB) error {
 // failed attempt. It returns nil on success and ctx's error otherwise.
 func (h *Harness) RunStartupRetrying(t testing.TB, ctx context.Context, retry time.Duration, onErr func(error)) error {
 	t.Helper()
-	a, err := app.New(h.Config, h.audit)
+	a, err := app.New(h.Config, h.audit, h.appOpts...)
 	if err != nil {
 		t.Fatalf("testkit: app.New: %v", err)
 	}

@@ -34,6 +34,8 @@ const (
 	BackendUnavailable Outcome = "backend_unavailable"
 	BackendError       Outcome = "backend_error"
 	InternalError      Outcome = "internal_error"
+	// NotAvailable: the tool has no implementation on the configured backend yet.
+	NotAvailable Outcome = "not_available"
 )
 
 // Logger writes audit records as JSON lines.
