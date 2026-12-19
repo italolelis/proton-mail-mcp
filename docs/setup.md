@@ -104,7 +104,9 @@ Sign-in, once, and again whenever Bridge is signed out:
 |---|---|---|
 | `MAIL_MCP_TOKEN` or `MAIL_MCP_TOKEN_FILE` | required | Bearer token MCP clients must present. |
 | `MAIL_MCP_LISTEN` | `127.0.0.1:8080` | HTTP listen address for `/mcp` and `/healthz`. |
-| `MAIL_MCP_BACKEND` | `bridge` | How the server reaches the mailbox: `bridge` (Bridge IMAP) or `proton` (the Proton API, ADR-0002). `proton` is under construction and this build refuses to start with it; the `MAIL_MCP_BRIDGE_*` settings apply to `bridge` only. |
+| `MAIL_MCP_BACKEND` | `bridge` | How the server reaches the mailbox: `bridge` (Bridge IMAP) or `proton` (the Proton API, ADR-0002). `proton` is under construction: it needs a session stored by the sign-in command, and not every tool works on it yet. The `MAIL_MCP_BRIDGE_*` settings apply to `bridge` only. |
+| `MAIL_MCP_SESSION_KEY_FILE` | required for `proton` | File with 32 random bytes, raw or base64 (`openssl rand -base64 32`), that seals the stored Proton session. Mount it from a secret: it must not be inside `MAIL_MCP_DATA_DIR`, so the data volume alone cannot open the session. |
+| `MAIL_MCP_DATA_DIR` | required for `proton` | Existing directory on the data volume. The sealed Proton session is stored there as `proton-session` and rewritten on every refresh. Without a usable session the server runs and reports `sign_in_needed`; it never logs in by itself. |
 | `MAIL_MCP_BRIDGE_ADDR` | `127.0.0.1:1143` | Bridge IMAP address. Must be a loopback IP. |
 | `MAIL_MCP_BRIDGE_USERNAME` | required | Username of the Bridge IMAP credentials. |
 | `MAIL_MCP_BRIDGE_PASSWORD` or `MAIL_MCP_BRIDGE_PASSWORD_FILE` | required | Password of the Bridge IMAP credentials. |

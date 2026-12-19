@@ -6,9 +6,12 @@ import (
 	"net"
 	"net/mail"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/italolelis/proton-mail-mcp/internal/protonapi"
 )
 
 // MinTokenLength is the shortest bearer token Load accepts.
@@ -39,6 +42,7 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, loadBridge(getenv, &cfg.Bridge)...)
 	case string(BackendProton):
 		cfg.Backend = BackendProton
+		errs = append(errs, loadProton(getenv, &cfg)...)
 	default:
 		fail("MAIL_MCP_BACKEND must be bridge or proton")
 	}
@@ -113,6 +117,43 @@ func loadBridge(getenv func(string) string, b *Bridge) []error {
 		}
 	}
 	return errs
+}
+
+// loadProton reads the Proton session settings, which only the Proton backend uses.
+func loadProton(getenv func(string) string, cfg *Config) []error {
+	var errs []error
+	cfg.DataDir = getenv("MAIL_MCP_DATA_DIR")
+	if cfg.DataDir == "" {
+		errs = append(errs, errors.New("MAIL_MCP_DATA_DIR is required"))
+	} else if fi, err := os.Stat(cfg.DataDir); err != nil || !fi.IsDir() {
+		errs = append(errs, errors.New("MAIL_MCP_DATA_DIR must be an existing directory"))
+	}
+	cfg.SessionKeyFile = getenv("MAIL_MCP_SESSION_KEY_FILE")
+	if cfg.SessionKeyFile == "" {
+		return append(errs, errors.New("MAIL_MCP_SESSION_KEY_FILE is required"))
+	}
+	if _, err := protonapi.ReadKey(cfg.SessionKeyFile); err != nil {
+		errs = append(errs, errors.New("MAIL_MCP_SESSION_KEY_FILE must name a readable file of 32 random bytes, raw or base64-encoded"))
+	}
+	if cfg.DataDir != "" && within(cfg.SessionKeyFile, cfg.DataDir) {
+		errs = append(errs, errors.New("MAIL_MCP_SESSION_KEY_FILE must not be inside MAIL_MCP_DATA_DIR: the data volume alone must not open the session"))
+	}
+	return errs
+}
+
+// within reports whether path is inside dir, following symbolic links where they resolve.
+func within(path, dir string) bool {
+	resolve := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
+		}
+		return p
+	}
+	rel, err := filepath.Rel(resolve(dir), resolve(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func or(v, def string) string {

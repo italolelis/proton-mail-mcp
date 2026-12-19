@@ -79,9 +79,87 @@ func TestLoadDefaultsToTheBridgeBackend(t *testing.T) {
 	}
 }
 
+// keyCanary is a session key; no error may reveal it.
+const keyCanary = "c2Vzc2lvbi1rZXktY2FuYXJ5LTAxMjM0NTY3ODlhYmM="
+
+// protonEnv is a valid Proton backend configuration: a session key file outside a data
+// directory.
+func protonEnv(t *testing.T, overrides map[string]string) func(string) string {
+	t.Helper()
+	keyFile := filepath.Join(t.TempDir(), "session-key")
+	if err := os.WriteFile(keyFile, []byte(keyCanary+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]string{
+		"MAIL_MCP_BACKEND":          "proton",
+		"MAIL_MCP_SESSION_KEY_FILE": keyFile,
+		"MAIL_MCP_DATA_DIR":         t.TempDir(),
+	}
+	for k, v := range overrides {
+		all[k] = v
+	}
+	return env(all)
+}
+
+func TestLoadReadsTheProtonSessionSettings(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte(keyCanary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+
+	cfg, err := config.Load(protonEnv(t, map[string]string{
+		"MAIL_MCP_SESSION_KEY_FILE": keyFile,
+		"MAIL_MCP_DATA_DIR":         dataDir,
+	}))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SessionKeyFile != keyFile || cfg.DataDir != dataDir {
+		t.Errorf("SessionKeyFile = %q, DataDir = %q; want %q, %q", cfg.SessionKeyFile, cfg.DataDir, keyFile, dataDir)
+	}
+}
+
+func TestLoadRejectsAnUnsafeOrIncompleteProtonSession(t *testing.T) {
+	dataDir := t.TempDir()
+	keyOnVolume := filepath.Join(dataDir, "secrets", "session-key")
+	if err := os.MkdirAll(filepath.Dir(keyOnVolume), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyOnVolume, []byte(keyCanary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shortKey := filepath.Join(t.TempDir(), "short")
+	if err := os.WriteFile(shortKey, []byte("session-key-canary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]map[string]string{
+		"missing session key file":           {"MAIL_MCP_SESSION_KEY_FILE": ""},
+		"unreadable session key file":        {"MAIL_MCP_SESSION_KEY_FILE": "/nonexistent/key"},
+		"session key of the wrong size":      {"MAIL_MCP_SESSION_KEY_FILE": shortKey},
+		"session key on the data volume":     {"MAIL_MCP_SESSION_KEY_FILE": keyOnVolume, "MAIL_MCP_DATA_DIR": dataDir},
+		"missing data directory":             {"MAIL_MCP_DATA_DIR": ""},
+		"data directory that does not exist": {"MAIL_MCP_DATA_DIR": "/nonexistent/data"},
+		"data directory that is a file":      {"MAIL_MCP_DATA_DIR": shortKey},
+	}
+	for name, overrides := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := config.Load(protonEnv(t, overrides))
+			if err == nil {
+				t.Fatal("configuration accepted")
+			}
+			for _, secret := range []string{keyCanary, "session-key-canary"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("error %q reveals the session key", err)
+				}
+			}
+		})
+	}
+}
+
 func TestLoadSelectsTheProtonBackendWithoutBridgeSettings(t *testing.T) {
-	cfg, err := config.Load(env(map[string]string{
-		"MAIL_MCP_BACKEND":         "proton",
+	cfg, err := config.Load(protonEnv(t, map[string]string{
 		"MAIL_MCP_BRIDGE_USERNAME": "",
 		"MAIL_MCP_BRIDGE_PASSWORD": "",
 		"MAIL_MCP_BRIDGE_ADDR":     "bridge.internal:1143",
