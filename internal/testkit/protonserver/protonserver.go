@@ -306,4 +306,3 @@ func (t *injectConversations) add(v any) bool {
 	}
 	return changed
 }
-

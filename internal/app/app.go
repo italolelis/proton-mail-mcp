@@ -24,6 +24,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/labels"
 	"github.com/italolelis/proton-mail-mcp/internal/mcpserver"
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
+	"github.com/italolelis/proton-mail-mcp/internal/protonapi"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
@@ -47,16 +48,22 @@ type App struct {
 type Option func(*options)
 
 type options struct {
-	account proton.Account
+	account   proton.Account
+	hostURL   string
+	transport http.RoundTripper
 }
 
-// WithProtonAccount is the Proton account the Proton backend uses.
+// WithProtonAccount is the Proton account the Proton backend uses, in place of the real
+// adapter over the stored session.
 func WithProtonAccount(a proton.Account) Option {
 	return func(o *options) { o.account = a }
 }
 
-// ErrNoProtonAccount means the Proton backend was chosen without a Proton account to use.
-var ErrNoProtonAccount = errors.New("the Proton backend is not available yet: this build has no Proton account adapter")
+// WithProtonAPI points the real Proton adapter at another Proton API, such as a fake one in
+// tests, reached through transport.
+func WithProtonAPI(hostURL string, transport http.RoundTripper) Option {
+	return func(o *options) { o.hostURL, o.transport = hostURL, transport }
+}
 
 // New wires the Mail server. Audit records go to auditOut, one JSON object per line.
 func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
@@ -72,7 +79,16 @@ func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
 	}
 	if cfg.Proton() {
 		if o.account == nil {
-			return nil, ErrNoProtonAccount
+			key, err := protonapi.ReadKey(cfg.SessionKeyFile)
+			if err != nil {
+				return nil, err
+			}
+			o.account = protonapi.New(protonapi.Options{
+				AppVersion: protonapi.AppVersion(mcpserver.Version),
+				Store:      protonapi.NewSessionStore(cfg.DataDir, key),
+				HostURL:    o.hostURL,
+				Transport:  o.transport,
+			})
 		}
 		a.account, a.index = o.account, threadindex.New(o.account)
 		deps.Access = access.NewProton(a.account, a.index.Built)
@@ -178,8 +194,11 @@ func (a *App) StartupRetrying(ctx context.Context, retry time.Duration, onErr fu
 	}
 }
 
-// Close releases the Bridge connection.
+// Close releases the Bridge connection or the Proton adapter's connections.
 func (a *App) Close() error {
+	if c, ok := a.account.(interface{ Close() }); ok {
+		c.Close()
+	}
 	if a.mailbox == nil {
 		return nil
 	}

@@ -2,6 +2,8 @@ package testkit
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/app"
 	"github.com/italolelis/proton-mail-mcp/internal/config"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit/protonfake"
+	"github.com/italolelis/proton-mail-mcp/internal/testkit/protonserver"
 )
 
 // UnlistedAddress is an address the harness's Proton account has but the configuration does
@@ -49,7 +52,42 @@ func StartProtonOn(t testing.TB, account *protonfake.Fake, opts ...func(*config.
 	}
 	h, a := serve(t, cfg, app.WithProtonAccount(account))
 	h.Proton = account
+	h.runStartup(t, a)
+	return h
+}
 
+// StartProtonAPI runs the Mail server on the Proton backend wired as deployed: the real
+// Proton adapter, reaching the fake Proton server s, with the session s stores. The owner's
+// address on s is the only allowed address. As StartProtonOn, it runs the startup in the
+// background.
+func StartProtonAPI(t testing.TB, s *protonserver.Server, opts ...func(*config.Config)) *Harness {
+	t.Helper()
+	// The key lives outside the data directory, as configuration requires.
+	keyFile := filepath.Join(t.TempDir(), "session-key")
+	if err := os.WriteFile(keyFile, s.Key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Token:            Token,
+		Backend:          config.BackendProton,
+		PrimaryAddress:   s.Email,
+		AllowedAddresses: []string{s.Email},
+		Limits:           config.DefaultLimits(),
+		DraftSecret:      DraftSecret,
+		SessionKeyFile:   keyFile,
+		DataDir:          s.DataDir,
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	h, a := serve(t, cfg, app.WithProtonAPI(s.GetHostURL(), s.Transport()))
+	h.runStartup(t, a)
+	return h
+}
+
+// runStartup runs a's startup in the background, as the deployed server does, retrying
+// until it succeeds or fails for good; WaitStartup reports its outcome.
+func (h *Harness) runStartup(t testing.TB, a *app.App) {
 	ctx, cancel := context.WithCancel(context.Background())
 	run := &startupRun{done: make(chan struct{}), failed: make(chan struct{})}
 	h.startup = run
@@ -61,7 +99,6 @@ func StartProtonOn(t testing.TB, account *protonfake.Fake, opts ...func(*config.
 		cancel()
 		<-run.done
 	})
-	return h
 }
 
 // WaitStartup waits for the served app's startup on the Proton backend and returns its error:
