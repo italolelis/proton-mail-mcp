@@ -5,6 +5,10 @@
 // expiry, revocation and rate limits. It does not model ConversationID: the Proton API sends
 // it on every message, but the fake leaves it out. SetConversation adds it to the fake's
 // responses, in the shape the live API uses (recorded by the Proton API probe, #15).
+//
+// Nor does the fake model the sign-in steps the live API takes: the guest session a login
+// needs, human verification, a TOTP second factor and two-password mode. Transport adds them
+// (auth.go); RequireHumanVerification, RequireTOTP and TwoPassword turn on the optional ones.
 package protonserver
 
 import (
@@ -52,7 +56,8 @@ type Server struct {
 	DataDir string
 	Key     []byte
 
-	conv *conversations
+	conv   *conversations
+	signIn *signInModel
 }
 
 // Start runs a fake Proton server with the owner's account. Options configure the fake
@@ -78,6 +83,7 @@ func Start(t testing.TB, opts ...server.Option) *Server {
 		DataDir:   t.TempDir(),
 		Key:       key,
 		conv:      &conversations{byID: map[string]string{}},
+		signIn:    newSignInModel(),
 	}
 }
 
@@ -86,9 +92,13 @@ func (s *Server) Store() *protonapi.SessionStore {
 	return protonapi.NewSessionStore(s.DataDir, s.Key)
 }
 
-// Transport reaches the fake server, adding the ConversationIDs SetConversation chose.
+// Transport reaches the fake server, adding the ConversationIDs SetConversation chose and
+// the sign-in steps the live API takes (see signInModel).
 func (s *Server) Transport() http.RoundTripper {
-	return &injectConversations{base: proton.InsecureTransport(), conv: s.conv}
+	return &signInTransport{
+		base:  &injectConversations{base: proton.InsecureTransport(), conv: s.conv},
+		model: s.signIn,
+	}
 }
 
 // SignIn signs the owner in as the sign-in command does, and stores the session: its UID,
