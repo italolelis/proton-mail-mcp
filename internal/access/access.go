@@ -1,7 +1,8 @@
 // Package access assesses whether the mailbox can be used now. mailbox_status and /healthz
-// share one assessment, so an agent and a monitor never disagree.
+// share one assessment, so an agent and a monitor never disagree. Each backend has its own
+// Checker: Bridge's here, the Proton backend's in proton.go.
 //
-// What an "ok" assessment establishes: Bridge is reachable on loopback, accepted the IMAP
+// What an "ok" assessment establishes on the Bridge backend: Bridge is reachable on loopback, accepted the IMAP
 // login, and served its mailbox list. Bridge keeps serving cached mail while Proton is
 // unreachable, so "ok" does not prove Proton sync or writes work; writes surface that when
 // they fail. Bridge refuses LOGIN with the same NO for a wrong credential and for an account
@@ -30,15 +31,23 @@ const (
 	Error State = "error"
 )
 
-// Note tells an agent what an OK state does and does not establish.
+// Checker assesses mailbox access now, without caching, so recovery shows on the next call.
+type Checker interface {
+	Assess(ctx context.Context) Assessment
+}
+
+// Note tells an agent what an OK state does and does not establish on the Bridge backend.
 const Note = "ok means Bridge accepted the IMAP login and listed the mailbox from its local cache; " +
 	"it does not prove that Bridge is in sync with Proton or that writes will succeed."
 
 // Assessment is the outcome of one check.
 type Assessment struct {
 	State State
-	// Folders is the mailbox list when State is OK.
-	Folders []mailbox.Folder
+	// TriageLabels are the Triage labels that exist, in canonical order; empty when the
+	// mailbox could not be read.
+	TriageLabels []string
+	// Note tells an agent what an OK state does and does not establish.
+	Note string
 }
 
 // Usable reports whether the mailbox can be used.
@@ -55,14 +64,15 @@ func New(m mailbox.FolderLister) *Assessor { return &Assessor{mailbox: m} }
 // Assess checks access now; it does not cache, so recovery shows on the next call.
 func (a *Assessor) Assess(ctx context.Context) Assessment {
 	folders, err := a.mailbox.Folders(ctx)
+	res := Assessment{State: Error, TriageLabels: []string{}, Note: Note}
 	switch {
 	case err == nil:
-		return Assessment{State: OK, Folders: folders}
+		res.State = OK
+		res.TriageLabels = mailbox.ExistingTriageLabels(folders)
 	case errors.Is(err, mailbox.ErrAuth):
-		return Assessment{State: AuthFailed}
+		res.State = AuthFailed
 	case errors.Is(err, mailbox.ErrUnavailable):
-		return Assessment{State: Unreachable}
-	default:
-		return Assessment{State: Error}
+		res.State = Unreachable
 	}
+	return res
 }

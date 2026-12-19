@@ -5,15 +5,13 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/italolelis/proton-mail-mcp/internal/access"
 	"github.com/italolelis/proton-mail-mcp/internal/audit"
-	"github.com/italolelis/proton-mail-mcp/internal/mailbox"
 )
 
 type statusIn struct{}
 
 type statusOut struct {
-	Access           string   `json:"access" jsonschema:"mailbox access: ok, unreachable, auth_failed or error"`
+	Access           string   `json:"access" jsonschema:"mailbox access: ok, unreachable, auth_failed, sign_in_needed, index_building or error"`
 	PrimaryAddress   string   `json:"primary_address" jsonschema:"the mailbox owner's default sender address"`
 	AllowedAddresses []string `json:"allowed_addresses" jsonschema:"the owner's addresses a draft may be sent from"`
 	TriageLabels     []string `json:"triage_labels" jsonschema:"Triage labels that exist in the mailbox"`
@@ -32,8 +30,8 @@ func registerStatus(ts *toolset) {
 			Access:           string(a.State),
 			PrimaryAddress:   ts.deps.Config.PrimaryAddress,
 			AllowedAddresses: ts.deps.Config.AllowedAddresses,
-			TriageLabels:     mailbox.ExistingTriageLabels(a.Folders),
-			Note:             access.Note,
+			TriageLabels:     a.TriageLabels,
+			Note:             a.Note,
 		}
 		if !a.Usable() {
 			audit.SetOutcome(ctx, audit.BackendUnavailable)

@@ -33,25 +33,14 @@ func Load(getenv func(string) string) (Config, error) {
 		fail("MAIL_MCP_TOKEN must be at least %d characters", MinTokenLength)
 	}
 
-	cfg.Bridge.Addr = or(getenv("MAIL_MCP_BRIDGE_ADDR"), "127.0.0.1:1143")
-	if err := loopback(cfg.Bridge.Addr); err != nil {
-		fail("MAIL_MCP_BRIDGE_ADDR: %w", err)
-	}
-	if cfg.Bridge.Username = strings.TrimSpace(getenv("MAIL_MCP_BRIDGE_USERNAME")); cfg.Bridge.Username == "" {
-		fail("MAIL_MCP_BRIDGE_USERNAME is required")
-	}
-	if cfg.Bridge.Password, err = secret(getenv, "MAIL_MCP_BRIDGE_PASSWORD"); err != nil {
-		errs = append(errs, err)
-	}
-	cfg.Bridge.CAFile = getenv("MAIL_MCP_BRIDGE_CA_FILE")
-	cfg.Bridge.InsecureSkipVerify = cfg.Bridge.CAFile == ""
-	cfg.Bridge.Timeout = 10 * time.Second
-	if v := getenv("MAIL_MCP_BRIDGE_TIMEOUT"); v != "" {
-		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
-			fail("MAIL_MCP_BRIDGE_TIMEOUT must be a positive duration such as 10s")
-		} else {
-			cfg.Bridge.Timeout = d
-		}
+	switch v := getenv("MAIL_MCP_BACKEND"); v {
+	case "", string(BackendBridge):
+		cfg.Backend = BackendBridge
+		errs = append(errs, loadBridge(getenv, &cfg.Bridge)...)
+	case string(BackendProton):
+		cfg.Backend = BackendProton
+	default:
+		fail("MAIL_MCP_BACKEND must be bridge or proton")
 	}
 
 	primary, err := address(getenv("MAIL_MCP_PRIMARY_ADDRESS"))
@@ -96,6 +85,34 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	return cfg, errors.Join(errs...)
+}
+
+// loadBridge reads the Bridge settings, which only the Bridge backend uses.
+func loadBridge(getenv func(string) string, b *Bridge) []error {
+	var errs []error
+	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	var err error
+	b.Addr = or(getenv("MAIL_MCP_BRIDGE_ADDR"), "127.0.0.1:1143")
+	if err := loopback(b.Addr); err != nil {
+		fail("MAIL_MCP_BRIDGE_ADDR: %w", err)
+	}
+	if b.Username = strings.TrimSpace(getenv("MAIL_MCP_BRIDGE_USERNAME")); b.Username == "" {
+		fail("MAIL_MCP_BRIDGE_USERNAME is required")
+	}
+	if b.Password, err = secret(getenv, "MAIL_MCP_BRIDGE_PASSWORD"); err != nil {
+		errs = append(errs, err)
+	}
+	b.CAFile = getenv("MAIL_MCP_BRIDGE_CA_FILE")
+	b.InsecureSkipVerify = b.CAFile == ""
+	b.Timeout = 10 * time.Second
+	if v := getenv("MAIL_MCP_BRIDGE_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+			fail("MAIL_MCP_BRIDGE_TIMEOUT must be a positive duration such as 10s")
+		} else {
+			b.Timeout = d
+		}
+	}
+	return errs
 }
 
 func or(v, def string) string {
