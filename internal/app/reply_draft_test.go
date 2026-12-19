@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/italolelis/proton-mail-mcp/internal/config"
+	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit"
 )
 
@@ -38,43 +39,56 @@ func saveReply(t *testing.T, h *testkit.Harness, args map[string]any) createdDra
 }
 
 func TestSaveReplyDraftAnswersTheLastIncomingMessage(t *testing.T) {
-	h := testkit.Start(t)
-	seedExchange(t, h)
-	id := threadIDOf(t, h, "Project plan")
+	onEachBackend(t, func(t *testing.T, b backend, h *testkit.Harness) {
+		answer := seedExchange(t, h)
+		id := threadIDOf(t, h, "Project plan")
 
-	got := saveReply(t, h, map[string]any{"thread_id": id, "body": "Thanks, all clear.\n"})
+		got := saveReply(t, h, map[string]any{"thread_id": id, "body": "Thanks, all clear.\n"})
 
-	if got.DraftID == "" || got.Kind != "reply" || !got.Unsent {
-		t.Errorf("result = %+v, want a draft_id, kind reply, unsent", got)
-	}
-	if got.From != testkit.PrimaryAddress || !slices.Equal(got.To, []string{"ann@sender.test"}) ||
-		len(got.Cc) != 0 || len(got.Bcc) != 0 || got.Subject != "Re: Project plan" {
-		t.Errorf("result fields = %+v", got)
-	}
+		if got.DraftID == "" || got.Kind != "reply" || !got.Unsent {
+			t.Errorf("result = %+v, want a draft_id, kind reply, unsent", got)
+		}
+		if got.From != testkit.PrimaryAddress || !slices.Equal(got.To, []string{"ann@sender.test"}) ||
+			len(got.Cc) != 0 || len(got.Bcc) != 0 || got.Subject != "Re: Project plan" {
+			t.Errorf("result fields = %+v", got)
+		}
 
-	saved := h.IMAP.Messages(t, "Drafts")
-	if len(saved) != 1 {
-		t.Fatalf("%d messages in Drafts, want 1", len(saved))
-	}
-	d := saved[0]
-	if !d.HasFlag(`\Draft`) {
-		t.Errorf("flags %v lack \\Draft", d.Flags)
-	}
-	if v := d.Header(t, "In-Reply-To"); v != "<answer-3@sender.test>" {
-		t.Errorf("In-Reply-To = %q", v)
-	}
-	if v := d.Header(t, "References"); v != "<plan-1@sender.test> <reply-2@example.test> <answer-3@sender.test>" {
-		t.Errorf("References = %q", v)
-	}
-	if v := d.Subject(t); v != "Re: Project plan" {
-		t.Errorf("Subject = %q", v)
-	}
-	if d.Body(t) != "Thanks, all clear.\r\n" {
-		t.Errorf("body = %q", d.Body(t))
-	}
-	if len(h.IMAP.Messages(t, "Sent")) != 1 {
-		t.Error("a reply draft write changed Sent")
-	}
+		saved := savedDrafts(t, h)
+		if len(saved) != 1 {
+			t.Fatalf("%d drafts saved, want 1", len(saved))
+		}
+		d := saved[0]
+		if !d.unsent {
+			t.Error("saved draft is not an unsent draft")
+		}
+		if !slices.Equal(d.from, []string{testkit.PrimaryAddress}) || !slices.Equal(d.to, []string{"ann@sender.test"}) ||
+			d.subject != "Re: Project plan" || d.body != "Thanks, all clear.\n" {
+			t.Errorf("saved draft = %+v", d)
+		}
+		if !strings.HasPrefix(d.messageID, got.DraftID+".") {
+			t.Errorf("draft Message-ID %q does not carry the draft_id %q", d.messageID, got.DraftID)
+		}
+		if h.Proton != nil {
+			// Proton places a reply by its parent and action, so it opens in the Thread.
+			if d.parentID != answer.protonID || d.action != proton.Reply {
+				t.Errorf("draft parent %q action %v, want %q and reply", d.parentID, d.action, answer.protonID)
+			}
+			if d.conversationID != id {
+				t.Errorf("draft conversation = %q, want the Thread %q", d.conversationID, id)
+			}
+		} else {
+			raw := h.IMAP.Messages(t, "Drafts")[0]
+			if v := raw.Header(t, "In-Reply-To"); v != "<answer-3@sender.test>" {
+				t.Errorf("In-Reply-To = %q", v)
+			}
+			if v := raw.Header(t, "References"); v != "<plan-1@sender.test> <reply-2@example.test> <answer-3@sender.test>" {
+				t.Errorf("References = %q", v)
+			}
+		}
+		if n := sentCount(t, h); n != 1 {
+			t.Errorf("%d messages in Sent, want the 1 seeded: a reply draft write changed Sent", n)
+		}
+	})
 }
 
 func TestReplyDraftTargetsReplyToFromTheAliasThatReceivedIt(t *testing.T) {

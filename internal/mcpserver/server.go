@@ -85,6 +85,8 @@ var protonTools = map[string]bool{
 	"mailbox_status": true,
 	"list_threads":   true,
 	"create_draft":   true,
+
+	"save_reply_draft": true,
 }
 
 // addTool registers a typed tool and makes its name known to the audit log. On the Proton

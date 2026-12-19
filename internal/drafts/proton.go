@@ -9,6 +9,8 @@ import (
 
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/quota"
+	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
+	"github.com/italolelis/proton-mail-mcp/internal/threads"
 )
 
 // ProtonService creates Server drafts in a Proton account, on the Proton backend (ADR-0002).
@@ -41,6 +43,47 @@ func (s *ProtonService) CreateNew(ctx context.Context, req NewDraft) (Draft, err
 		return Draft{}, err
 	}
 	return s.create(ctx, New, env, req.Body, "", proton.NoAction)
+}
+
+// CreateReply creates a Reply draft answering the last incoming message of t, chosen by the
+// same rules as on Bridge: the Mail server, not the agent, picks its sender, recipients and
+// subject. The draft names that message as its parent with the reply (or, with replyAll, the
+// reply-all) action, so Proton places it in t's conversation. It takes one unit of the draft
+// write budget.
+func (s *ProtonService) CreateReply(ctx context.Context, t threadindex.Thread, body string, replyAll bool) (Draft, error) {
+	parent, env, err := s.identities.planReply(asThread(t), replyAll)
+	if err != nil {
+		return Draft{}, err
+	}
+	action := proton.Reply
+	if replyAll {
+		action = proton.ReplyAll
+	}
+	return s.create(ctx, Reply, env, body, parent.MessageID, action)
+}
+
+// asThread is t in the shape the reply rules read. A Proton reply names its parent by Proton
+// message ID, not by Message-ID, so that ID stands in for each message's MessageID.
+func asThread(t threadindex.Thread) threads.Thread {
+	out := threads.Thread{ID: t.ID}
+	for _, m := range t.Messages {
+		tm := threads.Message{
+			MessageID: m.ID,
+			ReplyTo:   pointers(m.ReplyTo),
+			To:        pointers(m.To),
+			Cc:        pointers(m.CC),
+			Subject:   m.Subject,
+			Date:      m.Time,
+			Unread:    m.Unread,
+			Sent:      m.Sent,
+		}
+		if m.From.Address != "" {
+			from := m.From
+			tm.From = &from
+		}
+		out.Messages = append(out.Messages, tm)
+	}
+	return out
 }
 
 // create is the one path that saves a Server draft in the account: a fresh marker of kind,
@@ -99,6 +142,15 @@ func (s *ProtonService) addressID(ctx context.Context, email string) (string, er
 		}
 	}
 	return "", ErrSenderNotAllowed
+}
+
+func pointers(as []netmail.Address) []*mail.Address {
+	out := make([]*mail.Address, 0, len(as))
+	for i := range as {
+		a := as[i]
+		out = append(out, &a)
+	}
+	return out
 }
 
 func values(as []*mail.Address) []netmail.Address {
