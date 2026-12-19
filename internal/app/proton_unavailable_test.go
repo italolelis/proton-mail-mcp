@@ -15,8 +15,6 @@ func TestProtonToolsWithoutAProtonImplementationFailClearly(t *testing.T) {
 	cs := h.Connect(t)
 	// Valid arguments for each tool, so only the backend can refuse the call.
 	calls := map[string]map[string]any{
-		"read_thread":  {"thread_id": "conversation-1"},
-		"label_thread": {"thread_id": "conversation-1", "label": "Triage: FYI"},
 		"update_draft": {"draft_id": "message-1", "body": "Hello again"},
 	}
 	for tool, args := range calls {

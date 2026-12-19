@@ -33,6 +33,8 @@ type Fake struct {
 	nextID    int
 	// bodyFetches counts FetchMessage calls.
 	bodyFetches int
+	// labelRequests counts LabelMessages calls.
+	labelRequests int
 	// refresh makes the next EventsSince ask the client to reload everything.
 	refresh bool
 }
@@ -109,6 +111,24 @@ func (f *Fake) AddLabel(name string, kind proton.LabelKind) proton.Label {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.addLabel(name, kind)
+}
+
+// DeleteLabel deletes label or folder id as the owner would: its messages lose it. It records
+// the events.
+func (f *Fake) DeleteLabel(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.labels = slices.DeleteFunc(f.labels, func(l proton.Label) bool { return l.ID == id })
+	f.events = append(f.events, event{
+		id:    strconv.Itoa(len(f.events) + 1),
+		label: &proton.LabelChange{Kind: proton.Deleted, ID: id},
+	})
+	for _, m := range f.messages {
+		if slices.Contains(m.LabelIDs, id) {
+			m.LabelIDs = slices.DeleteFunc(m.LabelIDs, func(l string) bool { return l == id })
+			f.messageEvent(proton.Updated, m.Message)
+		}
+	}
 }
 
 // LabelsNamed returns every label, folder or system location called name, in creation order.
@@ -396,10 +416,18 @@ func applyDraft(m *proton.FullMessage, d proton.Draft) {
 	m.Body = d.Body
 }
 
+// LabelRequests is how many times LabelMessages was called.
+func (f *Fake) LabelRequests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.labelRequests
+}
+
 // LabelMessages implements proton.Account.
 func (f *Fake) LabelMessages(ctx context.Context, labelID string, messageIDs []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.labelRequests++
 	if err := f.check(ctx); err != nil {
 		return err
 	}

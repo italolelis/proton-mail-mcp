@@ -120,33 +120,34 @@ func readThread(t *testing.T, h *testkit.Harness, id string) readThreadOut {
 }
 
 func TestListedThreadCanBeReadInAnotherSession(t *testing.T) {
-	h := testkit.Start(t)
-	h.IMAP.Append("INBOX", msg{
-		id: "<hello-1@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
-		subject: "Hello", date: rfcDate(0), body: "Hi there.\n",
-	}.raw(), seen(), day(0))
+	onEachBackend(t, func(t *testing.T, _ backend, h *testkit.Harness) {
+		deliver(t, h, msg{
+			id: "<hello-1@sender.test>", from: "Ann <ann@sender.test>", to: testkit.PrimaryAddress,
+			subject: "Hello", date: rfcDate(0), body: "Hi there.\n",
+		}, delivery{at: day(0)})
 
-	list := listThreads(t, h, map[string]any{"limit": 10})
-	if len(list.Threads) != 1 {
-		t.Fatalf("%d threads, want 1: %+v", len(list.Threads), list.Threads)
-	}
-	th := list.Threads[0]
-	if th.Subject != "Hello" || th.MessageCount != 1 || th.ThreadID == "" {
-		t.Errorf("thread summary = %+v", th)
-	}
+		list := listThreads(t, h, map[string]any{"limit": 10})
+		if len(list.Threads) != 1 {
+			t.Fatalf("%d threads, want 1: %+v", len(list.Threads), list.Threads)
+		}
+		th := list.Threads[0]
+		if th.Subject != "Hello" || th.MessageCount != 1 || th.ThreadID == "" {
+			t.Errorf("thread summary = %+v", th)
+		}
 
-	// readThread opens a new MCP session.
-	got := readThread(t, h, th.ThreadID)
-	if got.ThreadID != th.ThreadID || len(got.Messages) != 1 {
-		t.Fatalf("read_thread = %+v", got)
-	}
-	m := got.Messages[0]
-	if m.From != "ann@sender.test" || m.Direction != "received" || !strings.Contains(m.Body, "Hi there.") {
-		t.Errorf("message = %+v", m)
-	}
-	if got.Note == "" {
-		t.Error("read_thread does not mark message content as untrusted data")
-	}
+		// readThread opens a new MCP session.
+		got := readThread(t, h, th.ThreadID)
+		if got.ThreadID != th.ThreadID || len(got.Messages) != 1 {
+			t.Fatalf("read_thread = %+v", got)
+		}
+		m := got.Messages[0]
+		if m.From != "ann@sender.test" || m.Direction != "received" || !strings.Contains(m.Body, "Hi there.") {
+			t.Errorf("message = %+v", m)
+		}
+		if got.Note == "" {
+			t.Error("read_thread does not mark message content as untrusted data")
+		}
+	})
 }
 
 // seedExchange stores a three-message exchange: a received original (also labeled "Triage:
@@ -242,27 +243,32 @@ func TestThreadWhoseRootIsMissingIsStillFound(t *testing.T) {
 }
 
 func TestReadingAThreadKeepsUnreadMailUnread(t *testing.T) {
-	h := testkit.Start(t)
-	answer := seedExchange(t, h)
+	onEachBackend(t, func(t *testing.T, _ backend, h *testkit.Harness) {
+		answer := seedExchange(t, h)
 
-	list := listThreads(t, h, nil)
-	if !list.Threads[0].Unread {
-		t.Errorf("thread with an unread message listed as read: %+v", list.Threads[0])
-	}
-	got := readThread(t, h, list.Threads[0].ThreadID)
+		list := listThreads(t, h, nil)
+		if !list.Threads[0].Unread {
+			t.Errorf("thread with an unread message listed as read: %+v", list.Threads[0])
+		}
+		got := readThread(t, h, list.Threads[0].ThreadID)
 
-	last := got.Messages[len(got.Messages)-1]
-	if !last.Unread || got.Messages[0].Unread {
-		t.Errorf("unread flags = %v/%v, want only the last message unread", got.Messages[0].Unread, last.Unread)
-	}
-	if !stillUnread(t, h, answer) {
-		t.Error("read_thread marked the unread message as read")
-	}
+		last := got.Messages[len(got.Messages)-1]
+		if !last.Unread || got.Messages[0].Unread {
+			t.Errorf("unread flags = %v/%v, want only the last message unread", got.Messages[0].Unread, last.Unread)
+		}
+		if !stillUnread(t, h, answer) {
+			t.Error("read_thread marked the unread message as read")
+		}
+		if again := readThread(t, h, list.Threads[0].ThreadID); !again.Messages[len(again.Messages)-1].Unread {
+			t.Error("a second read_thread shows the unread message as read")
+		}
+	})
 }
 
+// readOnly delivers m, received and read, as the mailbox's only message and reads it back.
 func readOnly(t *testing.T, h *testkit.Harness, m msg) threadMessage {
 	t.Helper()
-	h.IMAP.Append("INBOX", m.raw(), seen(), day(1))
+	deliver(t, h, m, delivery{at: day(1)})
 	list := listThreads(t, h, nil)
 	if len(list.Threads) != 1 {
 		t.Fatalf("%d threads, want 1", len(list.Threads))
@@ -275,53 +281,56 @@ func readOnly(t *testing.T, h *testkit.Harness, m msg) threadMessage {
 }
 
 func TestHTMLBodyBecomesPlainTextWithLinkTextAndDomainOnly(t *testing.T) {
-	h := testkit.Start(t)
-	m := readOnly(t, h, msg{
-		id: "<html-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Reset",
-		date: rfcDate(1), contentType: "text/html; charset=utf-8",
-		body: `<html><head><title>T</title><style>p{color:red}</style></head><body>` +
-			`<p>Hi &amp; welcome</p><p>Click <a href="https://Evil.example.com/reset?token=SECRET123">here to reset</a> now.</p>` +
-			`<p>Or open <a href="https://evil.example.com/x">https://evil.example.com/raw?token=TEXT456</a>.</p>` +
-			`<img src="https://tracker.example.net/pixel.gif" alt="ALT-TEXT"><script>alert("SCRIPT")</script><div>Bye</div></body></html>`,
-	})
+	onEachBackend(t, func(t *testing.T, _ backend, h *testkit.Harness) {
+		m := readOnly(t, h, msg{
+			id: "<html-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Reset",
+			date: rfcDate(1), contentType: "text/html; charset=utf-8",
+			body: `<html><head><title>T</title><style>p{color:red}</style></head><body>` +
+				`<p>Hi &amp; welcome</p><p>Click <a href="https://Evil.example.com/reset?token=SECRET123">here to reset</a> now.</p>` +
+				`<p>Or open <a href="https://evil.example.com/x">https://evil.example.com/raw?token=TEXT456</a>.</p>` +
+				`<img src="https://tracker.example.net/pixel.gif" alt="ALT-TEXT"><script>alert("SCRIPT")</script><div>Bye</div></body></html>`,
+		})
 
-	for _, want := range []string{
-		"Hi & welcome", "Click here to reset [link: evil.example.com] now.", "Or open [link: evil.example.com]", "Bye",
-	} {
-		if !strings.Contains(m.Body, want) {
-			t.Errorf("body %q does not contain %q", m.Body, want)
+		for _, want := range []string{
+			"Hi & welcome", "Click here to reset [link: evil.example.com] now.", "Or open [link: evil.example.com]", "Bye",
+		} {
+			if !strings.Contains(m.Body, want) {
+				t.Errorf("body %q does not contain %q", m.Body, want)
+			}
 		}
-	}
-	for _, leak := range []string{"SECRET123", "TEXT456", "/reset", "/raw", "tracker.example.net", "ALT-TEXT", "SCRIPT", "color:red", "<p>"} {
-		if strings.Contains(m.Body, leak) {
-			t.Errorf("body %q leaks %q", m.Body, leak)
+		for _, leak := range []string{"SECRET123", "TEXT456", "/reset", "/raw", "tracker.example.net", "ALT-TEXT", "SCRIPT", "color:red", "<p>"} {
+			if strings.Contains(m.Body, leak) {
+				t.Errorf("body %q leaks %q", m.Body, leak)
+			}
 		}
-	}
+	})
 }
 
 func TestPlainTextURLsAreReducedToTheirDomain(t *testing.T) {
-	h := testkit.Start(t)
-	m := readOnly(t, h, msg{
-		id: "<plain-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Link",
-		date: rfcDate(1), body: "Open https://login.example.org/session?key=TOKEN42 today.\n",
+	onEachBackend(t, func(t *testing.T, _ backend, h *testkit.Harness) {
+		m := readOnly(t, h, msg{
+			id: "<plain-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Link",
+			date: rfcDate(1), body: "Open https://login.example.org/session?key=TOKEN42 today.\n",
+		})
+		if !strings.Contains(m.Body, "Open [link: login.example.org] today.") || strings.Contains(m.Body, "TOKEN42") {
+			t.Errorf("body = %q", m.Body)
+		}
 	})
-	if !strings.Contains(m.Body, "Open [link: login.example.org] today.") || strings.Contains(m.Body, "TOKEN42") {
-		t.Errorf("body = %q", m.Body)
-	}
 }
 
 func TestLongBodiesAreCapped(t *testing.T) {
-	h := testkit.Start(t)
-	m := readOnly(t, h, msg{
-		id: "<long-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Long",
-		date: rfcDate(1), body: strings.Repeat("abcdefghi\n", 5000),
+	onEachBackend(t, func(t *testing.T, _ backend, h *testkit.Harness) {
+		m := readOnly(t, h, msg{
+			id: "<long-1@sender.test>", from: "ann@sender.test", to: testkit.PrimaryAddress, subject: "Long",
+			date: rfcDate(1), body: strings.Repeat("abcdefghi\n", 5000),
+		})
+		if !m.BodyTruncated {
+			t.Error("a 50,000 character body is not marked truncated")
+		}
+		if n := len([]rune(m.Body)); n < 19000 || n > 20100 {
+			t.Errorf("rendered body has %d characters, want about 20,000", n)
+		}
 	})
-	if !m.BodyTruncated {
-		t.Error("a 50,000 character body is not marked truncated")
-	}
-	if n := len([]rune(m.Body)); n < 19000 || n > 20100 {
-		t.Errorf("rendered body has %d characters, want about 20,000", n)
-	}
 }
 
 func TestAttachmentsAreMetadataAndInlineImagesAreOmitted(t *testing.T) {
@@ -494,37 +503,38 @@ func TestThreadToolsReportAnUnavailableMailbox(t *testing.T) {
 }
 
 func TestThreadAuditRecordsCarryTheThreadIDButNoMailContent(t *testing.T) {
-	h := testkit.Start(t)
-	seedExchange(t, h)
+	onEachBackend(t, func(t *testing.T, _ backend, h *testkit.Harness) {
+		seedExchange(t, h)
 
-	list := listThreads(t, h, nil)
-	id := list.Threads[0].ThreadID
-	readThread(t, h, id)
+		list := listThreads(t, h, nil)
+		id := list.Threads[0].ThreadID
+		readThread(t, h, id)
 
-	recs := toolCalls(t, h)
-	if len(recs) != 2 {
-		t.Fatalf("%d tool_call records, want 2", len(recs))
-	}
-	if recs[0]["tool"] != "list_threads" || recs[0]["outcome"] != "ok" {
-		t.Errorf("list record = %v", recs[0])
-	}
-	if ref, _ := recs[1]["thread_id"].(string); recs[1]["tool"] != "read_thread" || recs[1]["outcome"] != "ok" || ref == "" || ref == id {
-		t.Errorf("read record = %v, want ok with a thread_id reference other than the raw ID", recs[1])
-	}
-	log := h.AuditLog()
-	for _, leak := range []string{
-		"Project plan", "review the plan", "Answered inline", "ann@sender.test", testkit.PrimaryAddress,
-		"plan-1@sender.test", "Triage: Reply", "Folders/Work",
-	} {
-		if strings.Contains(log, leak) {
-			t.Errorf("audit log contains %q", leak)
+		recs := toolCalls(t, h)
+		if len(recs) != 2 {
+			t.Fatalf("%d tool_call records, want 2", len(recs))
 		}
-	}
-	for _, rec := range h.AuditRecords(t) {
-		for k := range rec {
-			if !allowedAuditKeys[k] {
-				t.Errorf("audit record has unexpected key %q", k)
+		if recs[0]["tool"] != "list_threads" || recs[0]["outcome"] != "ok" {
+			t.Errorf("list record = %v", recs[0])
+		}
+		if ref, _ := recs[1]["thread_id"].(string); recs[1]["tool"] != "read_thread" || recs[1]["outcome"] != "ok" || ref == "" || ref == id {
+			t.Errorf("read record = %v, want ok with a thread_id reference other than the raw ID", recs[1])
+		}
+		log := h.AuditLog()
+		for _, leak := range []string{
+			"Project plan", "review the plan", "Answered inline", "ann@sender.test", testkit.PrimaryAddress,
+			"plan-1@sender.test", "Triage: Reply", "Folders/Work",
+		} {
+			if strings.Contains(log, leak) {
+				t.Errorf("audit log contains %q", leak)
 			}
 		}
-	}
+		for _, rec := range h.AuditRecords(t) {
+			for k := range rec {
+				if !allowedAuditKeys[k] {
+					t.Errorf("audit record has unexpected key %q", k)
+				}
+			}
+		}
+	})
 }

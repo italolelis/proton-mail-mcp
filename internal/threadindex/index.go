@@ -8,7 +8,8 @@
 // deadline. Nothing here changes the mailbox: unread state, labels and locations stay as
 // they are.
 //
-// Interface for the tools: New, Build, Built, Poll, List, Find, Thread and Message.
+// Interface for the tools: New, Build, Built, Poll, List, Find, FetchMessage, Thread and
+// Message.
 package threadindex
 
 import (
@@ -294,6 +295,12 @@ func (x *Index) Find(ctx context.Context, id string) (Thread, error) {
 		return Thread{}, ErrNotFound
 	}
 	return ts[0], nil
+}
+
+// FetchMessage fetches and decrypts one message's body from the account, leaving its unread
+// state as it is; proton.ErrNotFound when the account no longer has it.
+func (x *Index) FetchMessage(ctx context.Context, id string) (proton.FullMessage, error) {
+	return x.account.FetchMessage(ctx, id)
 }
 
 // threads groups the listed messages of the conversations keep accepts. x.mu is held.

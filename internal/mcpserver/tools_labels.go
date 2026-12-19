@@ -24,13 +24,19 @@ type labelThreadOut struct {
 	AlreadyLabeled int    `json:"already_labeled" jsonschema:"messages that already had the label"`
 }
 
+// labeler adds a Triage label to a Thread: *labels.Service on Bridge, *labels.ProtonService on
+// Proton.
+type labeler interface {
+	Apply(ctx context.Context, threadID, label string) (labels.Result, error)
+}
+
 func registerLabelThread(ts *toolset) {
 	d := ts.deps
-	svc := labels.New(
-		ts.threads,
-		d.Mailbox,
-		quota.NewBudget(d.Quota, quota.LabelApplications, d.Config.Bridge.Username, d.Config.Limits.LabelApplicationsPerHour),
-	)
+	budget := quota.NewBudget(d.Quota, quota.LabelApplications, d.Config.Bridge.Username, d.Config.Limits.LabelApplicationsPerHour)
+	var svc labeler = labels.New(ts.threads, d.Mailbox, budget)
+	if d.Index != nil {
+		svc = labels.NewProton(d.Index, d.Account, budget)
+	}
 	addTool(ts, &mcp.Tool{
 		Name: "label_thread",
 		Description: "Add one Triage label (" + triageLabelNames() + ") to every " +

@@ -36,8 +36,7 @@ type Deps struct {
 	Access access.Checker
 	Audit  *audit.Logger
 	Quota  *quota.Limiter
-
-	// Account is the Proton account; nil on the Bridge backend.
+	// Account is the Proton account on the Proton backend; nil on the Bridge backend.
 	Account proton.Account
 }
 
@@ -82,10 +81,11 @@ type toolset struct {
 // tool here once its Proton implementation lands; until then the tool stays listed with its
 // schema but refuses every call on that backend.
 var protonTools = map[string]bool{
-	"mailbox_status": true,
-	"list_threads":   true,
-	"create_draft":   true,
-
+	"mailbox_status":   true,
+	"list_threads":     true,
+	"read_thread":      true,
+	"label_thread":     true,
+	"create_draft":     true,
 	"save_reply_draft": true,
 }
 

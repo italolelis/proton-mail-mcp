@@ -151,6 +151,9 @@ func registerThreads(ts *toolset) {
 			"them all. Unread messages stay unread.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readThreadIn) (*mcp.CallToolResult, readThreadOut, error) {
+		if ts.deps.Index != nil {
+			return readIndexThread(ctx, ts.deps.Index, in.ThreadID)
+		}
 		t, err := svc.Find(ctx, in.ThreadID)
 		if err != nil {
 			return nil, readThreadOut{}, mailboxError(ctx, err)

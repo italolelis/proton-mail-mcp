@@ -97,9 +97,25 @@ func Render(raw []byte, incomplete bool) Rendered {
 	case htmlSeen:
 		text = HTMLToText(html)
 	}
-	out.Text, out.Truncated = capRunes(text, MaxRunes)
-	out.Truncated = out.Truncated || incomplete || partCut
 	out.AttachmentsTruncated = incomplete
+	return finish(out, text, incomplete || partCut)
+}
+
+// RenderText renders a body already decoded to text, as Proton returns a decrypted one:
+// mimeType text/html is converted, anything else is treated as plain text. The rules are
+// Render's; the result lists no attachments.
+func RenderText(mimeType, body string) Rendered {
+	b, cut := readText(strings.NewReader(body))
+	if mimeType == "text/html" {
+		return finish(Rendered{}, HTMLToText(b), cut)
+	}
+	return finish(Rendered{}, cleanText(b), cut)
+}
+
+// finish caps text and sets it as out's body; cut says the body was already cut short.
+func finish(out Rendered, text string, cut bool) Rendered {
+	out.Text, out.Truncated = capRunes(text, MaxRunes)
+	out.Truncated = out.Truncated || cut
 	if out.Truncated && !strings.HasSuffix(out.Text, TruncatedMarker) {
 		out.Text += TruncatedMarker
 	}

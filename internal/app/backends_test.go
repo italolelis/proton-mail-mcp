@@ -26,7 +26,7 @@ type backend struct {
 
 var backends = []backend{
 	{name: "bridge", start: func(t *testing.T) *testkit.Harness { return testkit.Start(t) }, reads: true},
-	{name: "proton", start: startProtonReady},
+	{name: "proton", start: startProtonReady, reads: true},
 }
 
 // startProtonReady starts the Proton backend and waits until its startup, the first index
