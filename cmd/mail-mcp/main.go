@@ -24,7 +24,6 @@ import (
 
 	"github.com/italolelis/proton-mail-mcp/internal/app"
 	"github.com/italolelis/proton-mail-mcp/internal/config"
-	"github.com/italolelis/proton-mail-mcp/internal/mcpserver"
 	"github.com/italolelis/proton-mail-mcp/internal/protonapi"
 	"github.com/italolelis/proton-mail-mcp/internal/signin"
 )
@@ -106,7 +105,7 @@ func signIn() error {
 	if err != nil {
 		return err
 	}
-	key, err := protonapi.ReadKey(cfg.SessionKeyFile)
+	store, err := protonapi.OpenSessionStore(cfg.DataDir, cfg.SessionKeyFile)
 	if err != nil {
 		return err
 	}
@@ -119,8 +118,8 @@ func signIn() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return signin.Run(ctx, signin.Options{
-		AppVersion: protonapi.AppVersion(mcpserver.Version),
-		Store:      protonapi.NewSessionStore(cfg.DataDir, key),
+		AppVersion: app.ProtonAppVersion,
+		Store:      store,
 		In:         os.Stdin,
 		Out:        os.Stderr,
 	})

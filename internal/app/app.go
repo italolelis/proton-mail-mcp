@@ -26,6 +26,10 @@ import (
 	"github.com/italolelis/proton-mail-mcp/internal/threadindex"
 )
 
+// ProtonAppVersion is the app version the Mail server and its sign-in command identify
+// themselves to Proton with.
+var ProtonAppVersion = protonapi.AppVersion(mcpserver.Version)
+
 // HealthTimeout bounds one /healthz check.
 const HealthTimeout = 5 * time.Second
 
@@ -85,13 +89,13 @@ func New(cfg config.Config, auditOut io.Writer, opts ...Option) (*App, error) {
 		CallTimeout: o.callTimeout,
 	}
 	if o.account == nil {
-		key, err := protonapi.ReadKey(cfg.SessionKeyFile)
+		store, err := protonapi.OpenSessionStore(cfg.DataDir, cfg.SessionKeyFile)
 		if err != nil {
 			return nil, err
 		}
 		o.account = protonapi.New(protonapi.Options{
-			AppVersion: protonapi.AppVersion(mcpserver.Version),
-			Store:      protonapi.NewSessionStore(cfg.DataDir, key),
+			AppVersion: ProtonAppVersion,
+			Store:      store,
 			HostURL:    o.hostURL,
 			Transport:  o.transport,
 		})
