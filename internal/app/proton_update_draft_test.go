@@ -1,15 +1,20 @@
 package app_test
 
 import (
+	"net/mail"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ProtonMail/gluon/rfc822"
+	gpa "github.com/ProtonMail/go-proton-api"
+
 	"github.com/italolelis/proton-mail-mcp/internal/config"
 	"github.com/italolelis/proton-mail-mcp/internal/drafts"
 	"github.com/italolelis/proton-mail-mcp/internal/proton"
 	"github.com/italolelis/proton-mail-mcp/internal/testkit"
+	"github.com/italolelis/proton-mail-mcp/internal/testkit/protonserver"
 )
 
 // protonDrafts are the drafts in h's Proton account, with their bodies, oldest first.
@@ -228,5 +233,100 @@ func TestProtonUpdateDraftAuditRecordsCarryNoDraftContent(t *testing.T) {
 		if strings.Contains(log, leak) {
 			t.Errorf("audit log contains %q", leak)
 		}
+	}
+}
+
+func TestProtonUpdateDraftRoundTripsThroughTheRealAdapter(t *testing.T) {
+	s := protonserver.Start(t)
+	s.SignIn()
+	h := testkit.StartProtonAPI(t, s)
+	if err := h.WaitStartup(t); err != nil {
+		t.Fatalf("startup: %v", err)
+	}
+	ctx := t.Context()
+	owner := s.Owner()
+	mine, err := owner.CreateDraft(ctx, owner.AddrKR, gpa.CreateDraftReq{Message: gpa.DraftTemplate{
+		Subject: "Mine", Sender: &mail.Address{Address: s.Email}, ToList: []*mail.Address{{Address: "ana@example.org"}},
+		Body: "My own words", MIMEType: rfc822.TextPlain, ExternalID: "owner-draft-1@example.test",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// drafts are the account's drafts by ID, as the owner reads them in Proton Mail.
+	type ownerDraft struct {
+		gpa.Message
+		body string
+	}
+	drafts := func() map[string]ownerDraft {
+		t.Helper()
+		ms, err := owner.GetMessageMetadataPage(ctx, 0, 100, gpa.MessageFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]ownerDraft{}
+		for _, m := range ms {
+			if slices.Contains(m.LabelIDs, proton.TrashLabel) {
+				t.Errorf("message %q is in Trash", m.Subject)
+			}
+			if !m.IsDraft() {
+				continue
+			}
+			full, err := owner.GetMessage(ctx, m.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := full.Decrypt(owner.AddrKR)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The stored plain-text body comes back with CRLF line endings.
+			out[m.ID] = ownerDraft{Message: full, body: strings.ReplaceAll(string(body), "\r\n", "\n")}
+		}
+		return out
+	}
+	created := createDraft(t, h)
+	var draftID, stamped string
+	for id, d := range drafts() {
+		if serverDraftID(t, h, savedDraft{messageID: d.ExternalID}) == created.DraftID {
+			draftID, stamped = id, d.ExternalID
+		}
+	}
+	if draftID == "" {
+		t.Fatal("create_draft saved no draft carrying its marker")
+	}
+
+	got := updateDraft(t, h, map[string]any{
+		"draft_id": created.DraftID,
+		"to":       []string{"dora@example.org"},
+		"cc":       []string{},
+		"subject":  "Revised numbers",
+		"body":     "Hi Dora,\nrevised.\n",
+	})
+	res := h.Call(t, h.Connect(t), "update_draft", map[string]any{"draft_id": "owner-draft-1", "body": "Taken over"})
+
+	if got.DraftID != created.DraftID || got.Subject != "Revised numbers" || !slices.Equal(got.To, []string{"dora@example.org"}) {
+		t.Errorf("result = %+v", got)
+	}
+	if !res.IsError || !strings.Contains(testkit.Text(res), "not a draft this server created") {
+		t.Errorf("update of the owner's draft = %v %q, want it refused", res.IsError, testkit.Text(res))
+	}
+	after := drafts()
+	if len(after) != 2 {
+		t.Fatalf("%d drafts, want the owner's and the one updated in place", len(after))
+	}
+	d, ok := after[draftID]
+	if !ok {
+		t.Fatalf("the Server draft %s is gone; want it updated in place", draftID)
+	}
+	if d.body != "Hi Dora,\nrevised.\n" || d.Subject != "Revised numbers" || len(d.ToList) != 1 ||
+		d.ToList[0].Address != "dora@example.org" || len(d.CCList) != 0 || len(d.BCCList) != 1 ||
+		d.BCCList[0].Address != "cleo@example.org" {
+		t.Errorf("updated draft = %+v", d)
+	}
+	if serverDraftID(t, h, savedDraft{messageID: d.ExternalID}) != created.DraftID || d.ExternalID == stamped {
+		t.Errorf("updated ExternalID %q, want the marker of %q with a fresh stamp (was %q)", d.ExternalID, created.DraftID, stamped)
+	}
+	if m := after[mine.ID]; m.body != "My own words" || m.Subject != "Mine" || m.ExternalID != "owner-draft-1@example.test" {
+		t.Errorf("owner's draft = %+v, want it untouched", m)
 	}
 }
