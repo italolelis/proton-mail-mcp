@@ -94,6 +94,24 @@ func TestCreateDraftSavesAnUnsentNewDraftFromThePrimaryAddress(t *testing.T) {
 	})
 }
 
+// onEachBackendWith is onEachBackend with the configuration adjusted by opt.
+func onEachBackendWith(t *testing.T, opt func(*config.Config), test func(t *testing.T, b backend, h *testkit.Harness)) {
+	t.Helper()
+	for _, b := range backends {
+		t.Run(b.name, func(t *testing.T) {
+			if b.name == "bridge" {
+				test(t, b, testkit.Start(t, opt))
+				return
+			}
+			h := testkit.StartProton(t, opt)
+			if err := h.WaitStartup(t); err != nil {
+				t.Fatalf("startup: %v", err)
+			}
+			test(t, b, h)
+		})
+	}
+}
+
 // savedDraft is a draft as the owner finds it in the mailbox.
 type savedDraft struct {
 	from, to, cc, bcc []string
@@ -170,34 +188,41 @@ func mailboxDown(h *testkit.Harness) {
 }
 
 func TestCreateDraftAcceptsAnAllowedAliasAndRejectsOtherSenders(t *testing.T) {
-	h := testkit.Start(t)
-	cs := h.Connect(t)
+	onEachBackend(t, func(t *testing.T, b backend, h *testkit.Harness) {
+		cs := h.Connect(t)
 
-	args := newDraftArgs()
-	args["from"] = "Alias@Example.test"
-	res := h.Call(t, cs, "create_draft", args)
-	if res.IsError {
-		t.Fatalf("create_draft from an allowed alias failed: %s", testkit.Text(res))
-	}
-	var got createdDraft
-	testkit.Structured(t, res, &got)
-	if got.From != testkit.AliasAddress {
-		t.Errorf("from = %q, want the alias", got.From)
-	}
-
-	for _, from := range []string{"stranger@example.org", "Owner <" + testkit.PrimaryAddress + ">", "owner@example.test.evil.org"} {
-		args["from"] = from
+		args := newDraftArgs()
+		args["from"] = "Alias@Example.test"
 		res := h.Call(t, cs, "create_draft", args)
-		if !res.IsError {
-			t.Errorf("create_draft accepted from %q", from)
+		if res.IsError {
+			t.Fatalf("create_draft from an allowed alias failed: %s", testkit.Text(res))
 		}
-		if strings.Contains(testkit.Text(res), from) {
-			t.Errorf("error echoes the sender: %s", testkit.Text(res))
+		var got createdDraft
+		testkit.Structured(t, res, &got)
+		if got.From != testkit.AliasAddress {
+			t.Errorf("from = %q, want the alias", got.From)
 		}
-	}
-	if n := len(h.IMAP.Messages(t, "Drafts")); n != 1 {
-		t.Errorf("%d drafts saved, want only the alias draft", n)
-	}
+
+		// The account has testkit.UnlistedAddress on the Proton backend, but the configuration
+		// does not allow it.
+		for _, from := range []string{
+			"stranger@example.org", "Owner <" + testkit.PrimaryAddress + ">", "owner@example.test.evil.org",
+			testkit.UnlistedAddress,
+		} {
+			args["from"] = from
+			res := h.Call(t, cs, "create_draft", args)
+			if !res.IsError {
+				t.Errorf("create_draft accepted from %q", from)
+			}
+			if strings.Contains(testkit.Text(res), from) {
+				t.Errorf("error echoes the sender: %s", testkit.Text(res))
+			}
+		}
+		drafts := savedDrafts(t, h)
+		if len(drafts) != 1 || !slices.Equal(drafts[0].from, []string{testkit.AliasAddress}) {
+			t.Errorf("saved drafts = %+v, want only the alias draft", drafts)
+		}
+	})
 }
 
 func TestCreateDraftRejectsInvalidFieldsWithoutSaving(t *testing.T) {
@@ -218,67 +243,69 @@ func TestCreateDraftRejectsInvalidFieldsWithoutSaving(t *testing.T) {
 			a["to"] = many
 		},
 	}
-	h := testkit.Start(t)
-	cs := h.Connect(t)
-	for name, mutate := range cases {
-		t.Run(name, func(t *testing.T) {
-			args := newDraftArgs()
-			mutate(args)
-			if res := h.Call(t, cs, "create_draft", args); !res.IsError {
-				t.Fatal("create_draft accepted invalid input")
-			}
-		})
-	}
-	if n := len(h.IMAP.Messages(t, "Drafts")); n != 0 {
-		t.Errorf("%d drafts saved from invalid input", n)
-	}
-	for _, r := range toolCalls(t, h) {
-		if r["outcome"] != "invalid_input" {
-			t.Errorf("invalid input recorded as %v", r)
+	onEachBackend(t, func(t *testing.T, b backend, h *testkit.Harness) {
+		cs := h.Connect(t)
+		for name, mutate := range cases {
+			t.Run(name, func(t *testing.T) {
+				args := newDraftArgs()
+				mutate(args)
+				if res := h.Call(t, cs, "create_draft", args); !res.IsError {
+					t.Fatal("create_draft accepted invalid input")
+				}
+			})
 		}
-	}
+		if n := len(savedDrafts(t, h)); n != 0 {
+			t.Errorf("%d drafts saved from invalid input", n)
+		}
+		for _, r := range toolCalls(t, h) {
+			if r["outcome"] != "invalid_input" {
+				t.Errorf("invalid input recorded as %v", r)
+			}
+		}
+	})
 }
 
 func TestDraftWritesShareOneHourlyBudgetAcrossSessions(t *testing.T) {
-	h := testkit.Start(t, func(c *config.Config) { c.Limits.DraftWritesPerHour = 3 })
-	sessions := []*mcp.ClientSession{h.Connect(t), h.Connect(t)}
+	onEachBackendWith(t, func(c *config.Config) { c.Limits.DraftWritesPerHour = 3 }, func(t *testing.T, b backend, h *testkit.Harness) {
+		sessions := []*mcp.ClientSession{h.Connect(t), h.Connect(t)}
 
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var ok, limited int
-	for i := range 6 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res := h.Call(t, sessions[i%2], "create_draft", newDraftArgs())
-			mu.Lock()
-			defer mu.Unlock()
-			if res.IsError {
-				limited++
-				if !strings.Contains(testkit.Text(res), "limit") {
-					t.Errorf("rejection does not name the limit: %s", testkit.Text(res))
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var ok, limited int
+		for i := range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res := h.Call(t, sessions[i%2], "create_draft", newDraftArgs())
+				mu.Lock()
+				defer mu.Unlock()
+				if res.IsError {
+					limited++
+					if !strings.Contains(testkit.Text(res), "limit") {
+						t.Errorf("rejection does not name the limit: %s", testkit.Text(res))
+					}
+				} else {
+					ok++
 				}
-			} else {
-				ok++
-			}
-		}()
-	}
-	wg.Wait()
+			}()
+		}
+		wg.Wait()
 
-	if ok != 3 || limited != 3 {
-		t.Errorf("%d saved and %d limited, want 3 and 3", ok, limited)
-	}
-	if n := len(h.IMAP.Messages(t, "Drafts")); n != 3 {
-		t.Errorf("%d drafts in Drafts, want 3", n)
-	}
-	var outcomes []string
-	for _, r := range toolCalls(t, h) {
-		outcomes = append(outcomes, r["outcome"].(string))
-	}
-	slices.Sort(outcomes)
-	if want := []string{"limit_exceeded", "limit_exceeded", "limit_exceeded", "ok", "ok", "ok"}; !slices.Equal(outcomes, want) {
-		t.Errorf("audit outcomes = %v, want %v", outcomes, want)
-	}
+		if ok != 3 || limited != 3 {
+			t.Errorf("%d saved and %d limited, want 3 and 3", ok, limited)
+		}
+		if n := len(savedDrafts(t, h)); n != 3 {
+			t.Errorf("%d drafts in Drafts, want 3", n)
+		}
+		var outcomes []string
+		for _, r := range toolCalls(t, h) {
+			outcomes = append(outcomes, r["outcome"].(string))
+		}
+		slices.Sort(outcomes)
+		if want := []string{"limit_exceeded", "limit_exceeded", "limit_exceeded", "ok", "ok", "ok"}; !slices.Equal(outcomes, want) {
+			t.Errorf("audit outcomes = %v, want %v", outcomes, want)
+		}
+	})
 }
 
 func TestCreateDraftFailsWhenBridgeChangesTheSender(t *testing.T) {
@@ -316,41 +343,42 @@ var draftIDPattern = regexp.MustCompile(`mcp1\.[a-z]\.[a-z0-9]+\.[a-z0-9]+`)
 func draftIDIn(text string) string { return draftIDPattern.FindString(text) }
 
 func TestCreateDraftAuditRecordsCarryNoDraftContent(t *testing.T) {
-	h := testkit.Start(t)
-	cs := h.Connect(t)
+	onEachBackend(t, func(t *testing.T, b backend, h *testkit.Harness) {
+		cs := h.Connect(t)
 
-	args := newDraftArgs()
-	args["subject"] = "subject-canary"
-	args["body"] = "body-canary"
-	args["from"] = testkit.AliasAddress
-	res := h.Call(t, cs, "create_draft", args)
-	var got createdDraft
-	testkit.Structured(t, res, &got)
-	args["from"] = "outsider-canary@example.org"
-	h.Call(t, cs, "create_draft", args)
-	h.IMAP.Down()
-	delete(args, "from")
-	h.Call(t, cs, "create_draft", args)
+		args := newDraftArgs()
+		args["subject"] = "subject-canary"
+		args["body"] = "body-canary"
+		args["from"] = testkit.AliasAddress
+		res := h.Call(t, cs, "create_draft", args)
+		var got createdDraft
+		testkit.Structured(t, res, &got)
+		args["from"] = "outsider-canary@example.org"
+		h.Call(t, cs, "create_draft", args)
+		mailboxDown(h)
+		delete(args, "from")
+		h.Call(t, cs, "create_draft", args)
 
-	log := h.AuditLog()
-	for _, secret := range []string{
-		"subject-canary", "body-canary", "outsider-canary", "ana@example.org", "ben@example.org", "cleo@example.org",
-		testkit.AliasAddress, testkit.PrimaryAddress, testkit.DraftSecret, got.DraftID,
-	} {
-		if strings.Contains(log, secret) {
-			t.Errorf("audit log contains %q", secret)
-		}
-	}
-	var outcomes []string
-	for _, r := range toolCalls(t, h) {
-		outcomes = append(outcomes, r["outcome"].(string))
-		for k := range r {
-			if !allowedAuditKeys[k] {
-				t.Errorf("audit record has unexpected key %q", k)
+		log := h.AuditLog()
+		for _, secret := range []string{
+			"subject-canary", "body-canary", "outsider-canary", "ana@example.org", "ben@example.org", "cleo@example.org",
+			testkit.AliasAddress, testkit.PrimaryAddress, testkit.DraftSecret, got.DraftID,
+		} {
+			if strings.Contains(log, secret) {
+				t.Errorf("audit log contains %q", secret)
 			}
 		}
-	}
-	if want := []string{"ok", "forbidden", "backend_unavailable"}; !slices.Equal(outcomes, want) {
-		t.Errorf("outcomes = %v, want %v", outcomes, want)
-	}
+		var outcomes []string
+		for _, r := range toolCalls(t, h) {
+			outcomes = append(outcomes, r["outcome"].(string))
+			for k := range r {
+				if !allowedAuditKeys[k] {
+					t.Errorf("audit record has unexpected key %q", k)
+				}
+			}
+		}
+		if want := []string{"ok", "forbidden", "backend_unavailable"}; !slices.Equal(outcomes, want) {
+			t.Errorf("outcomes = %v, want %v", outcomes, want)
+		}
+	})
 }
