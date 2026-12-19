@@ -3,8 +3,9 @@
 //
 // The index is built once from paged metadata (Build), then kept current from Proton's event
 // stream: every List and Find first pulls the pending events once, and Poll keeps it warm
-// between calls. Until the first build completes, List and Find wait for it up to their
-// deadline. Nothing here changes the mailbox: unread state, labels and locations stay as
+// between calls. Pulling runs in the background, shared by the calls waiting for it, and each
+// call waits for it only up to its own deadline. Until the first build completes, List and
+// Find wait for it up to their deadline. Nothing here changes the mailbox: unread state, labels and locations stay as
 // they are.
 //
 // Interface for the tools: New, Build, Built, Poll, List, Find, Drafts, FetchMessage, Thread and
@@ -14,6 +15,7 @@ package threadindex
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/mail"
 	"slices"
 	"strings"
@@ -29,6 +31,13 @@ const PageSize = 150
 
 // PollInterval is how often Poll catches up on events between tool calls.
 const PollInterval = 30 * time.Second
+
+// PollTimeout bounds one background poll's wait for a catch-up.
+const PollTimeout = 20 * time.Second
+
+// CatchUpTimeout bounds one catch-up run, a rebuild on Proton's refresh request included. A
+// run is shared by the calls waiting for it, so it outlives any one call's deadline.
+const CatchUpTimeout = 2 * time.Minute
 
 // MaxBuildWait bounds how long List and Find wait for the first build when their context has
 // no deadline of its own.
@@ -50,8 +59,15 @@ type Index struct {
 	ready   chan struct{}
 	once    sync.Once
 
-	// sync serialises Build and catching up, so events apply in order.
+	// sync serialises Build and catch-up runs, so events apply in order. Only Build and the
+	// background catch-up runs take it, never a tool call.
 	sync sync.Mutex
+
+	// flightMu guards flight, the catch-up run in progress, if any. tickets numbers the
+	// catch-up requests; a run serves every request numbered up to its covers.
+	flightMu sync.Mutex
+	flight   *catchUpRun
+	tickets  atomic.Uint64
 
 	mu       sync.RWMutex
 	messages map[string]proton.Message
@@ -133,7 +149,9 @@ func (x *Index) Poll(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 			if x.Built() {
-				_ = x.catchUp(ctx)
+				pctx, cancel := context.WithTimeout(ctx, PollTimeout)
+				_ = x.catchUp(pctx)
+				cancel()
 			}
 		}
 	}
@@ -162,8 +180,53 @@ func (x *Index) fresh(ctx context.Context) error {
 	return x.catchUp(ctx)
 }
 
-// catchUp applies every pending event; on Proton's refresh request it builds again.
+// catchUpRun is one catch-up in progress, shared by the calls that wait for it.
+type catchUpRun struct {
+	done chan struct{}
+	err  error
+	// covers is the last catch-up request issued when the run started: the run sees every
+	// change made before those requests.
+	covers uint64
+}
+
+// catchUp brings the index up to every change made before it was called. It waits for a run
+// that started after the call, or starts one, but never past ctx: the run continues in the
+// background, bounded by CatchUpTimeout, and the call ends with proton.ErrUnavailable.
 func (x *Index) catchUp(ctx context.Context) error {
+	ticket := x.tickets.Add(1)
+	for {
+		x.flightMu.Lock()
+		r := x.flight
+		if r == nil {
+			r = &catchUpRun{done: make(chan struct{}), covers: x.tickets.Load()}
+			x.flight = r
+			go x.run(r)
+		}
+		x.flightMu.Unlock()
+		select {
+		case <-r.done:
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", proton.ErrUnavailable, ctx.Err())
+		}
+		if r.covers >= ticket {
+			return r.err
+		}
+	}
+}
+
+// run performs one catch-up run and releases those waiting for it.
+func (x *Index) run(r *catchUpRun) {
+	ctx, cancel := context.WithTimeout(context.Background(), CatchUpTimeout)
+	defer cancel()
+	r.err = x.pull(ctx)
+	x.flightMu.Lock()
+	x.flight = nil
+	x.flightMu.Unlock()
+	close(r.done)
+}
+
+// pull applies every pending event; on Proton's refresh request it builds again.
+func (x *Index) pull(ctx context.Context) error {
 	x.sync.Lock()
 	defer x.sync.Unlock()
 	x.mu.RLock()

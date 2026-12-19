@@ -36,3 +36,45 @@ func TestAToolCallWithoutADeadlineEndsAtTheServersCallTimeout(t *testing.T) {
 		t.Errorf("list_threads took %s, want it to end near the 300 ms call timeout", took)
 	}
 }
+
+func TestACallEndsAtItsOwnDeadlineWhileAnotherCallWaitsOnProton(t *testing.T) {
+	h := testkit.StartOnWithCallTimeout(t, testkit.NewAccount(), 10*time.Second)
+	if err := h.WaitStartup(t); err != nil {
+		t.Fatalf("startup: %v", err)
+	}
+	slow, quick := h.Connect(t), h.Connect(t)
+	h.Proton.HoldEvents()
+	t.Cleanup(h.Proton.ReleaseEvents)
+
+	// The slow call catches up on events Proton does not deliver, for up to 10 s.
+	slowDone := make(chan struct{})
+	go func() {
+		defer close(slowDone)
+		_, _ = slow.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_threads", Arguments: map[string]any{}})
+	}()
+	waitFor(t, "the slow call to wait on Proton", func() bool { return h.Proton.HeldEvents() > 0 })
+
+	// The quick call gives up after 200 ms; the server must end it then, not when the slow
+	// call's wait ends.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, _ = quick.CallTool(ctx, &mcp.CallToolParams{Name: "list_threads", Arguments: map[string]any{}})
+	waitFor(t, "the quick call's audit record", func() bool { return len(toolCalls(t, h)) == 1 })
+	select {
+	case <-slowDone:
+		t.Fatal("the slow call ended first; the test needs it still waiting")
+	default:
+	}
+}
+
+// waitFor polls cond for up to 2 s and fails the test naming what if it never holds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
