@@ -1,0 +1,31 @@
+---
+# Queues a collaborator's PR for the pr-agent-review skill: adds `ready-for-agent`
+# when the PR opens ready for review, or leaves draft. Pushes do not re-queue it;
+# re-review by adding the label again.
+#
+# pull_request_target runs this repo's copy of the workflow with a write token.
+# It is safe here because nothing from the PR is checked out or run.
+name: Agent review label
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  label:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add ready-for-agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: gh pr edit "$PR" --repo "$REPO" --add-label ready-for-agent
